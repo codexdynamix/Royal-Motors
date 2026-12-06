@@ -39,7 +39,7 @@ jobs:
           server: ${{ secrets.HOSTINGER_HOST }}
           username: ${{ secrets.HOSTINGER_USERNAME }}
           password: ${{ secrets.HOSTINGER_PASSWORD }}
-          protocol: ftp
+          protocol: ftps
           port: 21
           # Since Hostinger FTP accounts default directly inside public_html, use ./ to deploy to root
           server-dir: ./
