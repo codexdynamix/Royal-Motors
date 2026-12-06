@@ -278,6 +278,10 @@
   padding: clamp(50px, 7vw, 86px) 28px;
 }
 
+.store-page > .catalogue-browser {
+  padding-top: clamp(34px, 5vw, 58px);
+}
+
 .catalogue-toolbar {
   display: flex;
   justify-content: space-between;

@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  ArrowDown,
   ArrowRight,
   ArrowUpRight,
   Check,
@@ -310,13 +309,6 @@ function ShopPage() {
 
   return (
     <main className="store-page">
-      <section className="store-page-hero">
-        <p className="eyebrow">ROYAL MOTORS · WHEEL COLLECTION</p>
-        <h1>Find the look.<br /><em>We’ll confirm the fit.</em></h1>
-        <p>Explore a curated range of wheel styles, then tell us your vehicle and preferred size. Our Harare team will confirm the right fit and current availability before you decide.</p>
-        <a className="catalogue-button" href="/#enquire">Get a fitment match <ArrowDown size={16} /></a>
-      </section>
-
       <section className="catalogue-browser" aria-label="Wheel catalogue">
         <div className="catalogue-toolbar">
           <div>
