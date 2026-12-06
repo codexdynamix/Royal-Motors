@@ -19,9 +19,11 @@ import {
   PackagePlus,
   Receipt,
   RefreshCw,
+  RotateCcw,
   Search,
   Settings,
   ShieldCheck,
+  Trash2,
   Truck,
   Users,
 } from "lucide-react";
@@ -314,6 +316,7 @@ export function SiteCRM() {
   const [loginBusy, setLoginBusy] = useState(false);
   const [error, setError] = useState("");
   const [tab, setTab] = useState<"enquiries" | "catalogue" | "sales" | "activity" | "settings">("enquiries");
+  const [productView, setProductView] = useState<"catalogue" | "recycle-bin">("catalogue");
   const [leads, setLeads] = useState<EnquiryRecord[]>([]);
   const [products, setProducts] = useState<CatalogueProduct[]>(starterCatalogue);
   const [sales, setSales] = useState<SaleRecord[]>([]);
@@ -842,6 +845,48 @@ export function SiteCRM() {
     }
   }
 
+  async function moveProductToRecycleBin(product: CatalogueProduct) {
+    setSavingId(product.id);
+    setError("");
+    try {
+      const result = await crmRequest("delete-product", {
+        method: "POST",
+        csrf,
+        body: { id: product.id },
+      });
+      setProducts(result.products ?? products);
+      setActivity(result.activity ?? activity);
+      setProductPageNumber(1);
+      if (editingProductId === product.id) {
+        setProductFormOpen(false);
+        resetProductDraft();
+      }
+    } catch (deleteError) {
+      setError(deleteError instanceof Error ? deleteError.message : "Could not move this product to the recycle bin.");
+    } finally {
+      setSavingId("");
+    }
+  }
+
+  async function restoreProduct(product: CatalogueProduct) {
+    setSavingId(product.id);
+    setError("");
+    try {
+      const result = await crmRequest("restore-product", {
+        method: "POST",
+        csrf,
+        body: { id: product.id },
+      });
+      setProducts(result.products ?? products);
+      setActivity(result.activity ?? activity);
+      setProductPageNumber(1);
+    } catch (restoreError) {
+      setError(restoreError instanceof Error ? restoreError.message : "Could not restore this product.");
+    } finally {
+      setSavingId("");
+    }
+  }
+
   const query = search.trim().toLowerCase();
   const filteredLeads = useMemo(
     () => leads.filter((lead) => {
@@ -860,20 +905,21 @@ export function SiteCRM() {
     [filteredLeads, leadPageNumber],
   );
   const productCategories = useMemo(
-    () => Array.from(new Set(products.map((product) => product.category.trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b)),
+    () => Array.from(new Set(products.filter((product) => !product.deletedAt).map((product) => product.category.trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b)),
     [products],
   );
   const filteredProducts = useMemo(
     () => products.filter((product) => {
+      const matchesView = productView === "recycle-bin" ? Boolean(product.deletedAt) : !product.deletedAt;
       const matchesSearch = `${product.name} ${product.style} ${product.category} ${product.sku ?? ""} ${product.supplier ?? ""}`.toLowerCase().includes(query);
       const matchesCategory = productCategoryFilter === "all" || product.category === productCategoryFilter;
       const matchesStock = productStockFilter === "all"
         || (productStockFilter === "low-stock"
           ? product.quantityOnHand !== null && product.quantityOnHand !== undefined && product.quantityOnHand <= (product.reorderLevel ?? 0)
           : (product.stockStatus ?? "check-availability") === productStockFilter);
-      return matchesSearch && matchesCategory && matchesStock;
+      return matchesView && matchesSearch && matchesCategory && matchesStock;
     }),
-    [products, query, productCategoryFilter, productStockFilter],
+    [products, productView, query, productCategoryFilter, productStockFilter],
   );
   const productPage = useMemo(
     () => paginateCatalogueProducts(filteredProducts, productPageNumber, PRODUCT_PAGE_SIZE),
@@ -909,7 +955,8 @@ export function SiteCRM() {
   const openQuotes = sales.filter((sale) => sale.type === "quote" && ["draft", "sent", "accepted"].includes(sale.status)).length;
   const activeOrders = sales.filter((sale) => sale.type === "order" && sale.status !== "cancelled" && sale.deliveryStatus !== "delivered").length;
   const lowStockProducts = products.filter((product) =>
-    product.quantityOnHand !== null
+    !product.deletedAt
+      && product.quantityOnHand !== null
       && product.quantityOnHand !== undefined
       && product.quantityOnHand <= (product.reorderLevel ?? 0),
   ).length;
@@ -1107,7 +1154,7 @@ export function SiteCRM() {
             <ClipboardList size={17} /> Enquiries <span>{leads.length}</span>
           </button>
           <button type="button" className={tab === "catalogue" ? "is-current" : ""} onClick={() => setTab("catalogue")}>
-            <Box size={17} /> Wheel catalogue <span>{products.filter((item) => item.active).length}</span>
+            <Box size={17} /> Wheel catalogue <span>{products.filter((item) => item.active && !item.deletedAt).length}</span>
           </button>
           <button type="button" className={tab === "sales" ? "is-current" : ""} onClick={() => setTab("sales")}>
             <Receipt size={17} /> Quotes & orders <span>{sales.length}</span>
@@ -1130,12 +1177,14 @@ export function SiteCRM() {
               <p className="crm-overline">
                 {tab === "enquiries" ? "CUSTOMER RELATIONSHIPS" : tab === "catalogue" ? "PUBLIC STORE CONTENT" : tab === "sales" ? "SALES OPERATIONS" : tab === "activity" ? "OPERATIONS OVERVIEW" : "ACCOUNT SECURITY"}
               </p>
-              <h1>{tab === "enquiries" ? "Fitment enquiries" : tab === "catalogue" ? "Wheel catalogue" : tab === "sales" ? "Quotes & orders" : tab === "activity" ? "Activity & reports" : "Account settings"}</h1>
+              <h1>{tab === "enquiries" ? "Fitment enquiries" : tab === "catalogue" ? productView === "recycle-bin" ? "Product recycle bin" : "Wheel catalogue" : tab === "sales" ? "Quotes & orders" : tab === "activity" ? "Activity & reports" : "Account settings"}</h1>
               <p>
                 {tab === "enquiries"
                   ? "Track customer requests, ownership, private notes, and follow-up dates."
                   : tab === "catalogue"
-                    ? "Manage product photos, categories, prices, sizes, stock, and suppliers."
+                    ? productView === "recycle-bin"
+                      ? "Restore deleted products to return them to the catalogue and their previous visibility."
+                      : "Manage product photos, categories, prices, sizes, stock, and suppliers."
                     : tab === "sales"
                       ? "Create quotes, turn accepted quotes into orders, and track manual payments and delivery."
                       : tab === "activity"
@@ -1176,6 +1225,36 @@ export function SiteCRM() {
               <button type="button" role="tab" aria-selected={tab === "sales"} onClick={() => setTab("sales")}>Sales</button>
               <button type="button" role="tab" aria-selected={tab === "activity"} onClick={() => setTab("activity")}>Activity</button>
             </div>
+            {tab === "catalogue" && (
+              <div className="crm-tab-switch" role="tablist" aria-label="Product management view">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={productView === "catalogue"}
+                  onClick={() => {
+                    setProductView("catalogue");
+                    setProductPageNumber(1);
+                  }}
+                >
+                  Products
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={productView === "recycle-bin"}
+                  onClick={() => {
+                    setProductView("recycle-bin");
+                    setProductCategoryFilter("all");
+                    setProductStockFilter("all");
+                    setProductPageNumber(1);
+                    setProductFormOpen(false);
+                    resetProductDraft();
+                  }}
+                >
+                  Recycle bin ({products.filter((product) => Boolean(product.deletedAt)).length})
+                </button>
+              </div>
+            )}
             <label className="crm-search">
               <Search size={16} />
               <input
@@ -1190,13 +1269,13 @@ export function SiteCRM() {
                 }}
                 placeholder={
                   tab === "enquiries" ? "Search customers or vehicles"
-                    : tab === "catalogue" ? "Search products, SKUs, or suppliers"
+                    : tab === "catalogue" ? productView === "recycle-bin" ? "Search deleted products" : "Search products, SKUs, or suppliers"
                       : tab === "sales" ? "Search customers or items"
                         : "Search activity"
                 }
               />
             </label>
-            {tab === "catalogue" && (
+            {tab === "catalogue" && productView === "catalogue" && (
               <>
                 <label className="crm-filter-select-wrap">
                   <span>Category</span>
@@ -1394,27 +1473,36 @@ export function SiteCRM() {
           ) : tab === "catalogue" ? (
             <section className="crm-table-card" aria-label="Wheel catalogue manager">
               <div className="crm-table-heading">
-                <div><h2>Store products</h2><p>{products.filter((item) => item.active).length} currently visible to customers</p></div>
-                <div className="crm-table-actions">
-                  <button className="crm-visibility-button" type="button" onClick={() => downloadCsv("royal-motors-inventory.csv", ["Name", "SKU", "Category", "Quantity on hand", "Reorder level", "Supplier", "Stock status", "Delivery estimate", "USD price", "ZWG price", "Visible"], filteredProducts.map((product) => [product.name, product.sku ?? "", product.category, product.quantityOnHand ?? "", product.reorderLevel ?? 0, product.supplier ?? "", product.stockStatus, product.deliveryTime, product.startingPriceUsd ?? "", product.startingPriceZwg ?? "", product.active ? "Yes" : "No"]))}>
-                    <Download size={14} /> Export inventory
-                  </button>
-                  <button
-                    className="crm-primary-button crm-add-button"
-                    type="button"
-                    onClick={() => {
-                      if (productFormOpen) {
-                        setProductFormOpen(false);
-                        resetProductDraft();
-                      } else {
-                        resetProductDraft();
-                        setProductFormOpen(true);
-                      }
-                    }}
-                  >
-                    <PackagePlus size={16} /> {productFormOpen ? "Close form" : "Add product"}
-                  </button>
+                <div>
+                  <h2>{productView === "recycle-bin" ? "Product recycle bin" : "Store products"}</h2>
+                  <p>
+                    {productView === "recycle-bin"
+                      ? `${products.filter((product) => Boolean(product.deletedAt)).length} deleted products · restore any product to return it to its previous visibility`
+                      : `${products.filter((item) => item.active && !item.deletedAt).length} currently visible to customers`}
+                  </p>
                 </div>
+                {productView === "catalogue" && (
+                  <div className="crm-table-actions">
+                    <button className="crm-visibility-button" type="button" onClick={() => downloadCsv("royal-motors-inventory.csv", ["Name", "SKU", "Category", "Quantity on hand", "Reorder level", "Supplier", "Stock status", "Delivery estimate", "USD price", "ZWG price", "Visible"], filteredProducts.map((product) => [product.name, product.sku ?? "", product.category, product.quantityOnHand ?? "", product.reorderLevel ?? 0, product.supplier ?? "", product.stockStatus, product.deliveryTime, product.startingPriceUsd ?? "", product.startingPriceZwg ?? "", product.active ? "Yes" : "No"]))}>
+                      <Download size={14} /> Export inventory
+                    </button>
+                    <button
+                      className="crm-primary-button crm-add-button"
+                      type="button"
+                      onClick={() => {
+                        if (productFormOpen) {
+                          setProductFormOpen(false);
+                          resetProductDraft();
+                        } else {
+                          resetProductDraft();
+                          setProductFormOpen(true);
+                        }
+                      }}
+                    >
+                      <PackagePlus size={16} /> {productFormOpen ? "Close form" : "Add product"}
+                    </button>
+                  </div>
+                )}
               </div>
               {productFormOpen && (
                 <form id="crm-product-form" className="crm-product-form" onSubmit={saveProduct}>
@@ -1552,19 +1640,38 @@ export function SiteCRM() {
                         <span className="crm-stock-warning">Reorder point reached ({product.reorderLevel ?? 0})</span>
                       )}
                       <span className="crm-product-price">{formatStartingPrices(product) ?? "Prices not set"}{product.priceIsSample ? " · Sample" : ""}</span>
+                      {product.deletedAt && <span>Deleted: {formatLeadDate(product.deletedAt)}</span>}
                     </div>
                     <div className="crm-product-actions">
-                      <span className={`crm-product-state${product.active ? " is-live" : ""}`}>{product.active ? "Visible" : "Hidden"}</span>
-                      <button className="crm-visibility-button" type="button" onClick={() => editProduct(product)}>
-                        Edit product
-                      </button>
-                      <button className="crm-visibility-button" type="button" disabled={savingId === product.id} onClick={() => toggleProduct(product)}>
-                        {product.active ? "Hide from site" : "Show on site"}
-                      </button>
+                      {productView === "recycle-bin" ? (
+                        <>
+                          <span className="crm-product-state">In recycle bin</span>
+                          <button className="crm-visibility-button" type="button" disabled={savingId === product.id} onClick={() => void restoreProduct(product)}>
+                            <RotateCcw size={13} /> Restore
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <span className={`crm-product-state${product.active ? " is-live" : ""}`}>{product.active ? "Visible" : "Hidden"}</span>
+                          <button className="crm-visibility-button" type="button" onClick={() => editProduct(product)}>
+                            Edit product
+                          </button>
+                          <button className="crm-visibility-button" type="button" disabled={savingId === product.id} onClick={() => toggleProduct(product)}>
+                            {product.active ? "Hide from site" : "Show on site"}
+                          </button>
+                          <button className="crm-visibility-button" type="button" disabled={savingId === product.id} onClick={() => void moveProductToRecycleBin(product)}>
+                            <Trash2 size={13} /> Move to bin
+                          </button>
+                        </>
+                      )}
                     </div>
                   </article>
                 ))}
-                {filteredProducts.length === 0 && <p className="crm-empty-inline">No catalogue styles match your search.</p>}
+                {filteredProducts.length === 0 && (
+                  <p className="crm-empty-inline">
+                    {productView === "recycle-bin" ? "The recycle bin is empty." : "No catalogue styles match your search."}
+                  </p>
+                )}
               </div>
               <Pagination ariaLabel="Product list pages" noun="products" currentPage={productPage.currentPage} pageCount={productPage.pageCount} firstItem={productPage.firstItem} lastItem={productPage.lastItem} total={filteredProducts.length} onPageChange={setProductPageNumber} />
             </section>
@@ -1624,7 +1731,7 @@ export function SiteCRM() {
                       });
                     }}>
                       <option value="">Custom / multiple items</option>
-                      {products.map((product) => <option key={product.id} value={product.id}>{product.name}{product.quantityOnHand !== null && product.quantityOnHand !== undefined ? ` · ${product.quantityOnHand} available` : " · untracked stock"}</option>)}
+                      {products.filter((product) => !product.deletedAt).map((product) => <option key={product.id} value={product.id}>{product.name}{product.quantityOnHand !== null && product.quantityOnHand !== undefined ? ` · ${product.quantityOnHand} available` : " · untracked stock"}</option>)}
                     </select>
                   </label>
                   <label><span>Item / work description</span><input required maxLength={240} value={saleDraft.itemDescription} onChange={(event) => setSaleDraft({ ...saleDraft, itemDescription: event.target.value })} /></label>

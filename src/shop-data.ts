@@ -17,6 +17,7 @@ export type CatalogueProduct = {
   startingPriceUsd?: number | null;
   startingPriceZwg?: number | null;
   priceIsSample?: boolean;
+  deletedAt?: string | null;
 };
 
 export type ProductStockStatus = "in-stock" | "out-of-stock" | "check-availability";
@@ -72,7 +73,7 @@ export function filterCatalogueProducts(
       `${product.name} ${product.style} ${product.category} ${product.summary}`.toLowerCase().includes(query);
     const matchesSize = !filters.size || product.sizes.includes(filters.size);
     const matchesStock = filters.stock === "all" || (product.stockStatus ?? "check-availability") === filters.stock;
-    return product.active && matchesCategory && matchesSearch && matchesSize && matchesStock;
+    return product.active && !product.deletedAt && matchesCategory && matchesSearch && matchesSize && matchesStock;
   });
 
   if (filters.sort === "price-low" || filters.sort === "price-high") {

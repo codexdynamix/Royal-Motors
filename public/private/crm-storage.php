@@ -160,6 +160,10 @@ function crm_upgrade_state(array $state): array
                 throw new RuntimeException('CRM inventory data is unreadable. Contact the site administrator.');
             }
         }
+        $product['deletedAt'] = $product['deletedAt'] ?? null;
+        if ($product['deletedAt'] !== null && !is_string($product['deletedAt'])) {
+            throw new RuntimeException('CRM catalogue deletion data is unreadable. Contact the site administrator.');
+        }
         if ($product['quantityOnHand'] !== null) {
             $product['stockStatus'] = $product['quantityOnHand'] > 0 ? 'in-stock' : 'out-of-stock';
         }
@@ -465,6 +469,7 @@ function crm_normalize_product(array $input, ?array $existing = null): array
         'startingPriceUsd' => $startingPriceUsd,
         'startingPriceZwg' => $startingPriceZwg,
         'priceIsSample' => $priceIsSample,
+        'deletedAt' => $existing['deletedAt'] ?? null,
     ];
 }
 
@@ -498,6 +503,9 @@ function crm_normalize_sale(array $input, array $state): array
             }
         }
         if ($product === null) throw new InvalidArgumentException('Choose an existing catalogue product or leave it unlinked.');
+        if (!empty($product['deletedAt'])) {
+            throw new InvalidArgumentException('Restore this product before linking it to a new quote or order.');
+        }
     }
     $itemDescription = crm_clean_text(
         $input['itemDescription'] ?? $product['name'] ?? '',

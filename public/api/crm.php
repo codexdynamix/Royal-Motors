@@ -312,7 +312,7 @@ $action = $_GET['action'] ?? '';
 try {
     if ($method === 'GET' && $action === 'products') {
         $state = crm_read_state();
-        $products = array_values(array_filter($state['products'], static fn($product): bool => !empty($product['active'])));
+        $products = array_values(array_filter($state['products'], static fn($product): bool => !empty($product['active']) && empty($product['deletedAt'])));
         crm_respond(200, ['success' => true, 'products' => $products]);
     }
 
@@ -641,6 +641,34 @@ try {
                 crm_record_activity($state, 'product_updated', 'Product updated: ' . $product['name'], $product['id']);
             }
             return $state;
+        });
+        crm_respond(200, ['success' => true, 'products' => $state['products'], 'activity' => $state['activity']]);
+    }
+
+    if ($action === 'delete-product' || $action === 'restore-product') {
+        $id = crm_clean_text($input['id'] ?? '', 80, 'Catalogue item');
+        if ($id === '') throw new InvalidArgumentException('Choose a product to update.');
+        $deletedAt = gmdate('c');
+        $state = crm_update_state(static function (array $state) use ($id, $action, $deletedAt): array {
+            foreach ($state['products'] as $index => $product) {
+                if (($product['id'] ?? '') !== $id) continue;
+
+                if ($action === 'delete-product') {
+                    if (!empty($product['deletedAt'])) {
+                        throw new InvalidArgumentException('This product is already in the recycle bin.');
+                    }
+                    $state['products'][$index]['deletedAt'] = $deletedAt;
+                    crm_record_activity($state, 'product_deleted', 'Product moved to recycle bin: ' . $product['name'], $id);
+                } else {
+                    if (empty($product['deletedAt'])) {
+                        throw new InvalidArgumentException('This product is not in the recycle bin.');
+                    }
+                    $state['products'][$index]['deletedAt'] = null;
+                    crm_record_activity($state, 'product_restored', 'Product restored from recycle bin: ' . $product['name'], $id);
+                }
+                return $state;
+            }
+            throw new InvalidArgumentException('This catalogue style no longer exists.');
         });
         crm_respond(200, ['success' => true, 'products' => $state['products'], 'activity' => $state['activity']]);
     }

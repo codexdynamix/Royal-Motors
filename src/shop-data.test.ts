@@ -75,6 +75,22 @@ describe("filterCatalogueProducts", () => {
 
     assert.deepEqual(result, []);
   });
+
+  it("does not show products moved to the CRM recycle bin", () => {
+    const products = starterCatalogue.map((product, index) => ({
+      ...product,
+      deletedAt: index === 1 ? "2026-12-06T00:00:00Z" : null,
+    }));
+    const result = filterCatalogueProducts(products, {
+      category: "All styles",
+      search: "",
+      size: "",
+      stock: "all",
+      sort: "featured",
+    });
+
+    assert.deepEqual(result.map((product) => product.id), ["silver-monoblock", "silver-multi-spoke", "suv-road-presence"]);
+  });
 });
 
 describe("productStockLabel", () => {

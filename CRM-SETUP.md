@@ -53,9 +53,14 @@ have its own category, description, photo, available wheel sizes, USD and ZWG
 starting prices, stock status, and delivery estimate. Uploaded photos must be
 JPEG, PNG, or WebP and no larger than 5 MB.
 
+Use **Move to bin** to remove a product from the storefront without losing its
+record. Open **Recycle bin** in the catalogue to restore it; restoration keeps
+its previous visible or hidden status and its links to sales history.
+
 The public shop uses the same catalogue as the homepage and supports search,
 category, size, and stock filters, plus price and name sorting. Hidden products
-are removed from both. Product photos and catalogue details are public.
+and recycled products are removed from both. Product photos and catalogue
+details are public.
 
 The initial USD and ZWG prices are clearly marked as sample placeholders.
 Choose **Edit product** to replace them, and uncheck the sample-price option
