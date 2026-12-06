@@ -30,10 +30,19 @@ success response is returned. The existing email notification addresses are
 retained. A storage failure returns an error instead of showing a false
 success confirmation.
 
-## Catalogue prices
+## Managing store products
 
-The initial USD and ZWG starting prices are clearly marked as sample
-placeholders. In the CRM, open **Catalogue** and choose **Edit details & price**
-to replace them. Uncheck the sample-price option only after the prices are
-confirmed. Current prices are displayed on the homepage and shop; size and
-fitment can affect the final price.
+In the CRM, open **Catalogue** to add and manage products. Each product can
+have its own category, description, photo, available wheel sizes, USD and ZWG
+starting prices, stock status, and delivery estimate. Uploaded photos must be
+JPEG, PNG, or WebP and no larger than 5 MB.
+
+The public shop uses the same catalogue as the homepage and supports search,
+category, size, and stock filters, plus price and name sorting. Hidden products
+are removed from both. Product photos and catalogue details are public.
+
+The initial USD and ZWG prices are clearly marked as sample placeholders.
+Choose **Edit product** to replace them, and uncheck the sample-price option
+only after the prices are confirmed. Size and fitment can affect the final
+price. Existing products begin with availability unconfirmed so the site
+doesn't claim stock that hasn't been checked.

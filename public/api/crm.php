@@ -78,6 +78,63 @@ function crm_get_product(array $state, string $id): ?array
     return null;
 }
 
+function crm_upload_product_image(): never
+{
+    $file = $_FILES['image'] ?? null;
+    if (!is_array($file)) {
+        crm_respond(400, ['success' => false, 'message' => 'Choose a product photo to upload.']);
+    }
+
+    $error = $file['error'] ?? UPLOAD_ERR_NO_FILE;
+    if ($error !== UPLOAD_ERR_OK) {
+        $status = in_array($error, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true) ? 413 : 400;
+        $message = $status === 413 ? 'Product photos must be 5 MB or smaller.' : 'The product photo could not be uploaded.';
+        crm_respond($status, ['success' => false, 'message' => $message]);
+    }
+
+    $temporaryPath = $file['tmp_name'] ?? null;
+    if (!is_string($temporaryPath) || !is_uploaded_file($temporaryPath)) {
+        crm_respond(400, ['success' => false, 'message' => 'The uploaded product photo is invalid.']);
+    }
+
+    $size = filesize($temporaryPath);
+    if (!is_int($size) || $size <= 0 || $size > 5 * 1024 * 1024) {
+        crm_respond(413, ['success' => false, 'message' => 'Product photos must be between 1 byte and 5 MB.']);
+    }
+
+    $mime = (new finfo(FILEINFO_MIME_TYPE))->file($temporaryPath);
+    $extensions = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'];
+    if (!is_string($mime) || !isset($extensions[$mime])) {
+        crm_respond(422, ['success' => false, 'message' => 'Use a JPEG, PNG, or WebP product photo.']);
+    }
+
+    $dimensions = getimagesize($temporaryPath);
+    if (
+        !is_array($dimensions) ||
+        ($dimensions['mime'] ?? '') !== $mime ||
+        ($dimensions[0] ?? 0) < 1 ||
+        ($dimensions[1] ?? 0) < 1 ||
+        $dimensions[0] > 12000 ||
+        $dimensions[1] > 12000 ||
+        $dimensions[0] * $dimensions[1] > 40000000
+    ) {
+        crm_respond(422, ['success' => false, 'message' => 'The product photo has invalid or oversized image dimensions.']);
+    }
+
+    $directory = dirname(__DIR__) . '/media/catalogue';
+    if (!is_dir($directory) && !mkdir($directory, 0755, true) && !is_dir($directory)) {
+        crm_respond(500, ['success' => false, 'message' => 'Product photos cannot be stored right now.']);
+    }
+
+    $fileName = bin2hex(random_bytes(16)) . '.' . $extensions[$mime];
+    $destination = $directory . DIRECTORY_SEPARATOR . $fileName;
+    if (!move_uploaded_file($temporaryPath, $destination)) {
+        crm_respond(500, ['success' => false, 'message' => 'Product photos cannot be stored right now.']);
+    }
+
+    crm_respond(200, ['success' => true, 'image' => '/media/catalogue/' . $fileName]);
+}
+
 $method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
 $action = $_GET['action'] ?? '';
 
@@ -114,8 +171,13 @@ try {
     }
 
     crm_require_origin();
-    $input = crm_request_data();
     crm_require_csrf();
+    if ($action === 'upload-product-image') {
+        crm_require_login();
+        crm_upload_product_image();
+    }
+
+    $input = crm_request_data();
 
     if ($action === 'login') {
         $config = crm_auth_config();

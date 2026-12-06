@@ -21,7 +21,16 @@ import { Models } from "@/components/home/models";
 import { Process } from "@/components/home/process";
 import { Reviews } from "@/components/home/reviews";
 import { SiteCRM } from "@/site-crm";
-import { formatStartingPrices, starterCatalogue, wheelSizes, type CatalogueProduct } from "@/shop-data";
+import {
+  filterCatalogueProducts,
+  formatStartingPrices,
+  productStockLabel,
+  starterCatalogue,
+  wheelSizes,
+  type CatalogueProduct,
+  type CatalogueSortOrder,
+  type CatalogueStockFilter,
+} from "@/shop-data";
 import "./styles.css";
 import "./storefront.css";
 
@@ -176,11 +185,14 @@ function ProductCard({
   selectedSize: string;
 }) {
   const enquiryUrl = `/?product=${encodeURIComponent(product.name)}${selectedSize ? `&size=${selectedSize}` : ""}#enquire`;
+  const stockStatus = product.stockStatus ?? "check-availability";
+  const availabilityAction = stockStatus === "out-of-stock" ? "Ask about incoming stock" : "Ask about this style";
+  const availableSizes = product.sizes.map((size) => `${size}″`).join(" · ") || "Size on request";
   return (
     <article className="catalogue-card">
       <a className="catalogue-card-image" href={enquiryUrl} aria-label={`Ask about ${product.name}`}>
         <img src={product.image} alt={product.alt} loading="lazy" />
-        <span className="catalogue-card-availability">Fitment check available</span>
+        <span className={`catalogue-card-availability is-${stockStatus}`}>{productStockLabel(stockStatus)}</span>
       </a>
       <div className="catalogue-card-body">
         <p className="catalogue-card-category">{product.category} <span>·</span> {product.style}</p>
@@ -192,11 +204,11 @@ function ProductCard({
           <small>Final price varies by size and fitment.</small>
         </div>
         <div className="catalogue-card-meta">
-          <span>{selectedSize ? `Asking about ${selectedSize}″` : "15″–21″ size options"}</span>
-          <span>Exact fitment confirmed</span>
+          <span>{selectedSize ? `Asking about ${selectedSize}″` : availableSizes}</span>
+          <span>Delivery: {product.deliveryTime || "Confirm with team"}</span>
         </div>
         <a className="catalogue-card-link" href={enquiryUrl}>
-          Ask about this style <ArrowRight size={16} />
+          {availabilityAction} <ArrowRight size={16} />
         </a>
       </div>
     </article>
@@ -258,6 +270,8 @@ function ShopPage() {
   const [category, setCategory] = useState("All styles");
   const [search, setSearch] = useState("");
   const [selectedSize, setSelectedSize] = useState("");
+  const [stockFilter, setStockFilter] = useState<CatalogueStockFilter>("all");
+  const [sortOrder, setSortOrder] = useState<CatalogueSortOrder>("featured");
   const [catalogueNotice, setCatalogueNotice] = useState("");
 
   useEffect(() => {
@@ -274,7 +288,7 @@ function ShopPage() {
         if (!result.success || !Array.isArray(result.products)) {
           throw new Error("The live catalogue returned an invalid response.");
         }
-        if (active && result.products.length > 0) setProducts(result.products.filter((item) => item.active));
+        if (active) setProducts(result.products.filter((item) => item.active));
       })
       .catch(() => {
         if (active) setCatalogueNotice("Showing our style guide. Ask us to confirm current availability and fitment.");
@@ -289,16 +303,10 @@ function ShopPage() {
     () => ["All styles", ...new Set(products.map((product) => product.category))],
     [products],
   );
-  const visibleProducts = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    return products.filter((product) => {
-      const matchesCategory = category === "All styles" || product.category === category;
-      const matchesSearch =
-        !query ||
-        `${product.name} ${product.style} ${product.category} ${product.summary}`.toLowerCase().includes(query);
-      return product.active && matchesCategory && matchesSearch;
-    });
-  }, [products, category, search]);
+  const visibleProducts = useMemo(
+    () => filterCatalogueProducts(products, { category, search, size: selectedSize, stock: stockFilter, sort: sortOrder }),
+    [products, category, search, selectedSize, stockFilter, sortOrder],
+  );
 
   return (
     <main className="store-page">
@@ -313,12 +321,11 @@ function ShopPage() {
         <div className="catalogue-toolbar">
           <div>
             <p className="eyebrow">THE COLLECTION</p>
-            <h2>Wheel styles</h2>
+            <h2>Products</h2>
           </div>
           <label className="catalogue-search">
             <Search size={17} aria-hidden="true" />
-            <span className="sr-only">Search wheel styles</span>
-            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search styles" />
+            <input aria-label="Search products" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search products" />
           </label>
         </div>
         <div className="catalogue-filters" aria-label="Filter by wheel style">
@@ -334,17 +341,45 @@ function ShopPage() {
             </button>
           ))}
         </div>
-        <div className="catalogue-size-note">
-          <label htmlFor="shop-size">Your preferred size</label>
-          <div className="catalogue-size-select">
-            <select id="shop-size" value={selectedSize} onChange={(event) => setSelectedSize(event.target.value)}>
-              <option value="">Choose a size</option>
-              {wheelSizes.map((size) => <option key={size} value={size}>{size}″</option>)}
-            </select>
-            <ChevronDown size={15} aria-hidden="true" />
-          </div>
-          <span>Shown as a request preference—not a live stock guarantee.</span>
+        <div className="catalogue-filter-controls">
+          <label className="catalogue-size-note">
+            <span>Your preferred size</span>
+            <span className="catalogue-size-select">
+              <select id="shop-size" value={selectedSize} onChange={(event) => setSelectedSize(event.target.value)}>
+                <option value="">Any size</option>
+                {wheelSizes.map((size) => <option key={size} value={size}>{size}″</option>)}
+              </select>
+              <ChevronDown size={15} aria-hidden="true" />
+            </span>
+          </label>
+          <label className="catalogue-size-note">
+            <span>Availability</span>
+            <span className="catalogue-size-select">
+              <select value={stockFilter} onChange={(event) => setStockFilter(event.target.value as CatalogueStockFilter)}>
+                <option value="all">Any availability</option>
+                <option value="in-stock">In stock</option>
+                <option value="out-of-stock">Out of stock</option>
+                <option value="check-availability">Check availability</option>
+              </select>
+              <ChevronDown size={15} aria-hidden="true" />
+            </span>
+          </label>
+          <label className="catalogue-size-note">
+            <span>Sort by</span>
+            <span className="catalogue-size-select">
+              <select value={sortOrder} onChange={(event) => setSortOrder(event.target.value as CatalogueSortOrder)}>
+                <option value="featured">Featured</option>
+                <option value="price-low">Price: low to high</option>
+                <option value="price-high">Price: high to low</option>
+                <option value="name">Name</option>
+              </select>
+              <ChevronDown size={15} aria-hidden="true" />
+            </span>
+          </label>
         </div>
+        <p className="catalogue-result-count">
+          {visibleProducts.length} {visibleProducts.length === 1 ? "product" : "products"} · Size and fitment are confirmed with our team.
+        </p>
         {catalogueNotice && <p className="catalogue-notice" role="status">{catalogueNotice}</p>}
         {visibleProducts.length > 0 ? (
           <div className="catalogue-grid">
@@ -355,9 +390,22 @@ function ShopPage() {
         ) : (
           <div className="catalogue-empty">
             <CircleHelp size={25} />
-            <h3>No styles match that search.</h3>
-            <p>Try a different term or browse all styles.</p>
-            <button type="button" onClick={() => { setSearch(""); setCategory("All styles"); }}>Clear filters</button>
+            <h3>{products.length === 0 ? "No products are currently listed." : "No products match these filters."}</h3>
+            <p>{products.length === 0 ? "Please contact the Royal Motors team to ask about current options." : "Try a different search or clear the selected filters."}</p>
+            {products.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch("");
+                  setCategory("All styles");
+                  setSelectedSize("");
+                  setStockFilter("all");
+                  setSortOrder("featured");
+                }}
+              >
+                Clear filters
+              </button>
+            )}
           </div>
         )}
         <p className="catalogue-disclaimer">

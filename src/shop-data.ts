@@ -8,12 +8,67 @@ export type CatalogueProduct = {
   summary: string;
   sizes: string[];
   active: boolean;
+  stockStatus: ProductStockStatus;
+  deliveryTime: string;
   startingPriceUsd?: number | null;
   startingPriceZwg?: number | null;
   priceIsSample?: boolean;
 };
 
+export type ProductStockStatus = "in-stock" | "out-of-stock" | "check-availability";
+export type CatalogueStockFilter = "all" | ProductStockStatus;
+export type CatalogueSortOrder = "featured" | "price-low" | "price-high" | "name";
+
+export type CatalogueFilters = {
+  category: string;
+  search: string;
+  size: string;
+  stock: CatalogueStockFilter;
+  sort: CatalogueSortOrder;
+};
+
 export const wheelSizes = ["15", "16", "17", "18", "20", "21"] as const;
+
+export function productStockLabel(status: ProductStockStatus): string {
+  switch (status) {
+    case "in-stock":
+      return "In stock";
+    case "out-of-stock":
+      return "Out of stock";
+    case "check-availability":
+      return "Check availability";
+  }
+}
+
+export function filterCatalogueProducts(
+  products: CatalogueProduct[],
+  filters: CatalogueFilters,
+): CatalogueProduct[] {
+  const query = filters.search.trim().toLowerCase();
+  const filtered = products.filter((product) => {
+    const matchesCategory = filters.category === "All styles" || product.category === filters.category;
+    const matchesSearch =
+      !query ||
+      `${product.name} ${product.style} ${product.category} ${product.summary}`.toLowerCase().includes(query);
+    const matchesSize = !filters.size || product.sizes.includes(filters.size);
+    const matchesStock = filters.stock === "all" || (product.stockStatus ?? "check-availability") === filters.stock;
+    return product.active && matchesCategory && matchesSearch && matchesSize && matchesStock;
+  });
+
+  if (filters.sort === "price-low" || filters.sort === "price-high") {
+    filtered.sort((a, b) => {
+      const priceA = a.startingPriceUsd ?? null;
+      const priceB = b.startingPriceUsd ?? null;
+      if (priceA === null) return priceB === null ? 0 : 1;
+      if (priceB === null) return -1;
+      return filters.sort === "price-low" ? priceA - priceB : priceB - priceA;
+    });
+  } else if (filters.sort === "name") {
+    filtered.sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  return filtered;
+}
 
 export function formatStartingPrices(
   product: Pick<CatalogueProduct, "startingPriceUsd" | "startingPriceZwg">,
@@ -46,6 +101,8 @@ export const starterCatalogue: CatalogueProduct[] = [
     summary: "A classic deep-dish profile with a bright, mirror-polished edge.",
     sizes: [...wheelSizes],
     active: true,
+    stockStatus: "check-availability",
+    deliveryTime: "Confirm with team",
     startingPriceUsd: 180,
     startingPriceZwg: 4680,
     priceIsSample: true,
@@ -60,6 +117,8 @@ export const starterCatalogue: CatalogueProduct[] = [
     summary: "Warm bronze colour and a sculpted spoke design for a confident stance.",
     sizes: [...wheelSizes],
     active: true,
+    stockStatus: "check-availability",
+    deliveryTime: "Confirm with team",
     startingPriceUsd: 220,
     startingPriceZwg: 5720,
     priceIsSample: true,
@@ -74,6 +133,8 @@ export const starterCatalogue: CatalogueProduct[] = [
     summary: "An understated multi-spoke style that works across refined daily drivers.",
     sizes: [...wheelSizes],
     active: true,
+    stockStatus: "check-availability",
+    deliveryTime: "Confirm with team",
     startingPriceUsd: 195,
     startingPriceZwg: 5070,
     priceIsSample: true,
@@ -88,6 +149,8 @@ export const starterCatalogue: CatalogueProduct[] = [
     summary: "A strong, premium look for SUVs. Confirm offset and clearance before ordering.",
     sizes: [...wheelSizes],
     active: true,
+    stockStatus: "check-availability",
+    deliveryTime: "Confirm with team",
     startingPriceUsd: 280,
     startingPriceZwg: 7280,
     priceIsSample: true,

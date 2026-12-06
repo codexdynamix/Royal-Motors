@@ -13,7 +13,13 @@ import {
   ShieldCheck,
   Users,
 } from "lucide-react";
-import { formatStartingPrices, starterCatalogue, wheelSizes, type CatalogueProduct } from "./shop-data";
+import {
+  formatStartingPrices,
+  productStockLabel,
+  starterCatalogue,
+  wheelSizes,
+  type CatalogueProduct,
+} from "./shop-data";
 
 type LeadStatus = "New" | "Contacted" | "Quoted" | "Won" | "Closed";
 
@@ -42,6 +48,8 @@ type CRMResponse = {
   message?: string;
 };
 
+type ProductImageResponse = CRMResponse & { image?: string };
+
 const LEAD_STATUSES: LeadStatus[] = ["New", "Contacted", "Quoted", "Won", "Closed"];
 const WHEEL_IMAGES = [
   { value: "/media/slide-1.jpg", label: "Brushed silver deep dish" },
@@ -49,6 +57,7 @@ const WHEEL_IMAGES = [
   { value: "/media/slide-3.jpg", label: "Silver multi-spoke" },
   { value: "/media/stance.jpg", label: "Luxury SUV fitment" },
 ];
+const DEFAULT_PRODUCT_SIZES: string[] = [...wheelSizes];
 
 async function crmRequest(
   action: string,
@@ -74,6 +83,27 @@ async function crmRequest(
     throw new Error(result.message || "The CRM request could not be completed.");
   }
   return result;
+}
+
+async function uploadProductImage(file: File, csrf: string): Promise<string> {
+  const form = new FormData();
+  form.append("image", file);
+  const response = await fetch("/api/crm.php?action=upload-product-image", {
+    method: "POST",
+    headers: { "X-CSRF-Token": csrf },
+    body: form,
+    credentials: "same-origin",
+  });
+  let result: ProductImageResponse;
+  try {
+    result = (await response.json()) as ProductImageResponse;
+  } catch {
+    throw new Error("The photo service returned an unreadable response.");
+  }
+  if (!response.ok || !result.success || !result.image) {
+    throw new Error(result.message || "The product photo could not be uploaded.");
+  }
+  return result.image;
 }
 
 function formatLeadDate(value: string) {
@@ -105,16 +135,32 @@ export function SiteCRM() {
   const [productFormOpen, setProductFormOpen] = useState(false);
   const [productBusy, setProductBusy] = useState(false);
   const [editingProductId, setEditingProductId] = useState("");
+  const [productImageFile, setProductImageFile] = useState<File | null>(null);
+  const [productImagePreview, setProductImagePreview] = useState("");
   const [productDraft, setProductDraft] = useState({
     name: "",
     style: "",
     category: "Multi-spoke",
     image: WHEEL_IMAGES[0]!.value,
+    alt: "",
     summary: "",
     startingPriceUsd: "",
     startingPriceZwg: "",
     priceIsSample: true,
+    stockStatus: "check-availability" as CatalogueProduct["stockStatus"],
+    deliveryTime: "Confirm with team",
+    sizes: [...DEFAULT_PRODUCT_SIZES],
   });
+
+  useEffect(() => {
+    if (!productImageFile) {
+      setProductImagePreview("");
+      return;
+    }
+    const preview = URL.createObjectURL(productImageFile);
+    setProductImagePreview(preview);
+    return () => URL.revokeObjectURL(preview);
+  }, [productImageFile]);
 
   async function loadCRM() {
     const data = await crmRequest("data");
@@ -211,11 +257,16 @@ export function SiteCRM() {
       style: "",
       category: "Multi-spoke",
       image: WHEEL_IMAGES[0]!.value,
+      alt: "",
       summary: "",
       startingPriceUsd: "",
       startingPriceZwg: "",
       priceIsSample: true,
+      stockStatus: "check-availability",
+      deliveryTime: "Confirm with team",
+      sizes: [...DEFAULT_PRODUCT_SIZES],
     });
+    setProductImageFile(null);
     setEditingProductId("");
   }
 
@@ -225,11 +276,16 @@ export function SiteCRM() {
       style: product.style,
       category: product.category,
       image: product.image,
+      alt: product.alt,
       summary: product.summary,
       startingPriceUsd: product.startingPriceUsd?.toString() ?? "",
       startingPriceZwg: product.startingPriceZwg?.toString() ?? "",
       priceIsSample: product.priceIsSample ?? false,
+      stockStatus: product.stockStatus ?? "check-availability",
+      deliveryTime: product.deliveryTime ?? "Confirm with team",
+      sizes: [...product.sizes],
     });
+    setProductImageFile(null);
     setEditingProductId(product.id);
     setProductFormOpen(true);
     window.requestAnimationFrame(() => {
@@ -243,15 +299,17 @@ export function SiteCRM() {
     setError("");
     try {
       const currentProduct = products.find((product) => product.id === editingProductId);
+      const image = productImageFile ? await uploadProductImage(productImageFile, csrf) : productDraft.image;
       const result = await crmRequest("save-product", {
         method: "POST",
         csrf,
         body: {
           ...(editingProductId ? { id: editingProductId } : {}),
           ...productDraft,
+          image,
           startingPriceUsd: Number(productDraft.startingPriceUsd),
           startingPriceZwg: Number(productDraft.startingPriceZwg),
-          sizes: [...wheelSizes],
+          sizes: productDraft.sizes,
           active: currentProduct?.active ?? true,
         },
       });
@@ -390,7 +448,7 @@ export function SiteCRM() {
             <div>
               <p className="crm-overline">{tab === "enquiries" ? "CUSTOMER RELATIONSHIPS" : "PUBLIC STORE CONTENT"}</p>
               <h1>{tab === "enquiries" ? "Fitment enquiries" : "Wheel catalogue"}</h1>
-              <p>{tab === "enquiries" ? "Keep every customer request moving, from first contact to a confirmed fit." : "Manage which wheel styles customers can browse on the website."}</p>
+              <p>{tab === "enquiries" ? "Keep every customer request moving, from first contact to a confirmed fit." : "Manage product photos, categories, prices, sizes, stock status, and delivery estimates."}</p>
             </div>
             <button className="crm-refresh-button" type="button" onClick={refreshData}><RefreshCw size={15} /> Refresh</button>
           </div>
@@ -465,7 +523,7 @@ export function SiteCRM() {
           ) : (
             <section className="crm-table-card" aria-label="Wheel catalogue manager">
               <div className="crm-table-heading">
-                <div><h2>Website styles</h2><p>{products.filter((item) => item.active).length} currently visible to customers</p></div>
+                <div><h2>Store products</h2><p>{products.filter((item) => item.active).length} currently visible to customers</p></div>
                 <button
                   className="crm-primary-button crm-add-button"
                   type="button"
@@ -479,7 +537,7 @@ export function SiteCRM() {
                     }
                   }}
                 >
-                  <PackagePlus size={16} /> {productFormOpen ? "Close form" : "Add wheel style"}
+                  <PackagePlus size={16} /> {productFormOpen ? "Close form" : "Add product"}
                 </button>
               </div>
               {productFormOpen && (
@@ -487,8 +545,71 @@ export function SiteCRM() {
                   <label><span>Style name</span><input required maxLength={100} value={productDraft.name} onChange={(event) => setProductDraft({ ...productDraft, name: event.target.value })} /></label>
                   <label><span>Category</span><input required maxLength={40} value={productDraft.category} onChange={(event) => setProductDraft({ ...productDraft, category: event.target.value })} /></label>
                   <label><span>Style detail</span><input required maxLength={100} value={productDraft.style} onChange={(event) => setProductDraft({ ...productDraft, style: event.target.value })} /></label>
-                  <label><span>Photo</span><select value={productDraft.image} onChange={(event) => setProductDraft({ ...productDraft, image: event.target.value })}>{WHEEL_IMAGES.map((image) => <option key={image.value} value={image.value}>{image.label}</option>)}</select></label>
+                  <label>
+                    <span>Photo from the catalogue</span>
+                    <select value={productDraft.image} onChange={(event) => { setProductImageFile(null); setProductDraft({ ...productDraft, image: event.target.value }); }}>
+                      {!WHEEL_IMAGES.some((image) => image.value === productDraft.image) && <option value={productDraft.image}>Current uploaded photo</option>}
+                      {WHEEL_IMAGES.map((image) => <option key={image.value} value={image.value}>{image.label}</option>)}
+                    </select>
+                  </label>
+                  <label>
+                    <span>Upload a new product photo</span>
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      onChange={(event) => {
+                        const file = event.currentTarget.files?.[0] ?? null;
+                        if (file && !["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+                          setError("Choose a JPEG, PNG, or WebP product photo.");
+                          event.currentTarget.value = "";
+                          return;
+                        }
+                        if (file && file.size > 5 * 1024 * 1024) {
+                          setError("Product photos must be 5 MB or smaller.");
+                          event.currentTarget.value = "";
+                          return;
+                        }
+                        setError("");
+                        setProductImageFile(file);
+                      }}
+                    />
+                    <small className="crm-form-note">JPEG, PNG, or WebP · up to 5 MB. Leave blank to keep the current photo.</small>
+                  </label>
+                  <div className="crm-product-photo-preview">
+                    <img src={productImagePreview || productDraft.image} alt={productDraft.alt || productDraft.name || "Product photo preview"} />
+                    <span>Photo preview</span>
+                  </div>
+                  <label><span>Photo description (alt text)</span><input maxLength={160} value={productDraft.alt} onChange={(event) => setProductDraft({ ...productDraft, alt: event.target.value })} /></label>
                   <label className="crm-product-summary"><span>Customer-facing description</span><textarea required maxLength={240} rows={2} value={productDraft.summary} onChange={(event) => setProductDraft({ ...productDraft, summary: event.target.value })} /></label>
+                  <label>
+                    <span>Stock status</span>
+                    <select value={productDraft.stockStatus} onChange={(event) => setProductDraft({ ...productDraft, stockStatus: event.target.value as CatalogueProduct["stockStatus"] })}>
+                      <option value="check-availability">Availability not confirmed</option>
+                      <option value="in-stock">In stock</option>
+                      <option value="out-of-stock">Out of stock</option>
+                    </select>
+                  </label>
+                  <label><span>Delivery estimate</span><input required maxLength={80} placeholder="e.g. 2–5 business days" value={productDraft.deliveryTime} onChange={(event) => setProductDraft({ ...productDraft, deliveryTime: event.target.value })} /></label>
+                  <fieldset className="crm-product-size-options">
+                    <legend>Available wheel sizes</legend>
+                    <div>
+                      {wheelSizes.map((size) => (
+                        <label key={size}>
+                          <input
+                            type="checkbox"
+                            checked={productDraft.sizes.includes(size)}
+                            onChange={(event) => {
+                              const sizes = event.target.checked
+                                ? [...productDraft.sizes, size]
+                                : productDraft.sizes.filter((item) => item !== size);
+                              setProductDraft({ ...productDraft, sizes });
+                            }}
+                          />
+                          {size}″
+                        </label>
+                      ))}
+                    </div>
+                  </fieldset>
                   <label>
                     <span>Starting price (USD)</span>
                     <input type="number" min="0.01" step="0.01" required value={productDraft.startingPriceUsd} onChange={(event) => setProductDraft({ ...productDraft, startingPriceUsd: event.target.value })} />
@@ -501,7 +622,7 @@ export function SiteCRM() {
                     <input type="checkbox" checked={productDraft.priceIsSample} onChange={(event) => setProductDraft({ ...productDraft, priceIsSample: event.target.checked })} />
                     <span>Mark these prices as temporary samples shown to customers</span>
                   </label>
-                  <p className="crm-form-note">Prices appear on the homepage and shop. Mark sample prices clearly; final prices can vary by size and fitment.</p>
+                  <p className="crm-form-note">Products appear on the homepage and in the filtered shop. Keep availability and delivery estimates current; mark sample prices clearly.</p>
                   <div className="crm-product-form-actions">
                     <button className="crm-primary-button" type="submit" disabled={productBusy}>{productBusy ? "Saving…" : editingProductId ? "Save changes" : "Add style"}</button>
                     {editingProductId && (
@@ -519,12 +640,13 @@ export function SiteCRM() {
                     <div className="crm-product-info">
                       <strong>{product.name}</strong>
                       <span>{product.category} · {product.style}</span>
+                      <span>{productStockLabel(product.stockStatus ?? "check-availability")} · Delivery: {product.deliveryTime ?? "Confirm with team"}</span>
                       <span className="crm-product-price">{formatStartingPrices(product) ?? "Prices not set"}{product.priceIsSample ? " · Sample" : ""}</span>
                     </div>
                     <div className="crm-product-actions">
                       <span className={`crm-product-state${product.active ? " is-live" : ""}`}>{product.active ? "Visible" : "Hidden"}</span>
                       <button className="crm-visibility-button" type="button" onClick={() => editProduct(product)}>
-                        Edit details & price
+                        Edit product
                       </button>
                       <button className="crm-visibility-button" type="button" disabled={savingId === product.id} onClick={() => toggleProduct(product)}>
                         {product.active ? "Hide from site" : "Show on site"}

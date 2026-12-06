@@ -15,6 +15,8 @@ function crm_default_products(): array
             'summary' => 'A classic deep-dish profile with a bright, mirror-polished edge.',
             'sizes' => $sizes,
             'active' => true,
+            'stockStatus' => 'check-availability',
+            'deliveryTime' => 'Confirm with team',
             'startingPriceUsd' => 180,
             'startingPriceZwg' => 4680,
             'priceIsSample' => true,
@@ -29,6 +31,8 @@ function crm_default_products(): array
             'summary' => 'Warm bronze colour and a sculpted spoke design for a confident stance.',
             'sizes' => $sizes,
             'active' => true,
+            'stockStatus' => 'check-availability',
+            'deliveryTime' => 'Confirm with team',
             'startingPriceUsd' => 220,
             'startingPriceZwg' => 5720,
             'priceIsSample' => true,
@@ -43,6 +47,8 @@ function crm_default_products(): array
             'summary' => 'An understated multi-spoke style that works across refined daily drivers.',
             'sizes' => $sizes,
             'active' => true,
+            'stockStatus' => 'check-availability',
+            'deliveryTime' => 'Confirm with team',
             'startingPriceUsd' => 195,
             'startingPriceZwg' => 5070,
             'priceIsSample' => true,
@@ -57,6 +63,8 @@ function crm_default_products(): array
             'summary' => 'A strong, premium look for SUVs. Confirm offset and clearance before ordering.',
             'sizes' => $sizes,
             'active' => true,
+            'stockStatus' => 'check-availability',
+            'deliveryTime' => 'Confirm with team',
             'startingPriceUsd' => 280,
             'startingPriceZwg' => 7280,
             'priceIsSample' => true,
@@ -78,7 +86,7 @@ function crm_default_state(): array
     return ['leads' => [], 'products' => crm_default_products()];
 }
 
-function crm_add_missing_product_prices(array $state): array
+function crm_upgrade_catalogue_products(array $state): array
 {
     if (!is_array($state['products'] ?? null)) {
         throw new RuntimeException('CRM catalogue data is unreadable. Contact the site administrator.');
@@ -94,10 +102,22 @@ function crm_add_missing_product_prices(array $state): array
             throw new RuntimeException('CRM catalogue data is unreadable. Contact the site administrator.');
         }
         $defaults = $defaultsById[$product['id'] ?? ''] ?? [];
-        foreach (['startingPriceUsd', 'startingPriceZwg', 'priceIsSample'] as $field) {
+        foreach (['startingPriceUsd', 'startingPriceZwg', 'priceIsSample', 'stockStatus', 'deliveryTime'] as $field) {
             if (!array_key_exists($field, $product)) {
-                $product[$field] = $defaults[$field] ?? ($field === 'priceIsSample' ? true : null);
+                $fallback = match ($field) {
+                    'priceIsSample' => true,
+                    'stockStatus' => 'check-availability',
+                    'deliveryTime' => 'Confirm with team',
+                    default => null,
+                };
+                $product[$field] = $defaults[$field] ?? $fallback;
             }
+        }
+        if (!is_string($product['stockStatus']) || !in_array($product['stockStatus'], ['in-stock', 'out-of-stock', 'check-availability'], true)) {
+            throw new RuntimeException('CRM catalogue stock data is unreadable. Contact the site administrator.');
+        }
+        if (!is_string($product['deliveryTime'])) {
+            throw new RuntimeException('CRM catalogue delivery data is unreadable. Contact the site administrator.');
         }
         $state['products'][$index] = $product;
     }
@@ -126,7 +146,7 @@ function crm_read_state(): array
         if (!is_array($state) || !isset($state['leads'], $state['products'])) {
             throw new RuntimeException('CRM data is unreadable. Contact the site administrator.');
         }
-        return crm_add_missing_product_prices($state);
+        return crm_upgrade_catalogue_products($state);
     } finally {
         flock($handle, LOCK_UN);
         fclose($handle);
@@ -153,7 +173,7 @@ function crm_update_state(callable $update): array
         if (!is_array($state) || !isset($state['leads'], $state['products'])) {
             throw new RuntimeException('CRM data is unreadable. Contact the site administrator.');
         }
-        $state = crm_add_missing_product_prices($state);
+        $state = crm_upgrade_catalogue_products($state);
 
         $next = $update($state);
         $encoded = json_encode($next, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
@@ -236,8 +256,9 @@ function crm_normalize_product(array $input, ?array $existing = null): array
     if ($name === '' || $style === '' || $category === '' || $summary === '') {
         throw new InvalidArgumentException('Complete the style name, category, detail, and description.');
     }
-    if (!is_string($image) || !in_array($image, $allowedImages, true)) {
-        throw new InvalidArgumentException('Choose an approved Royal Motors image.');
+    $isUploadedImage = is_string($image) && preg_match('#^/media/catalogue/[a-f0-9]{32}\.(?:jpg|png|webp)$#D', $image) === 1;
+    if (!is_string($image) || (!in_array($image, $allowedImages, true) && !$isUploadedImage)) {
+        throw new InvalidArgumentException('Choose an approved Royal Motors image or upload a product photo.');
     }
 
     $sizes = $input['sizes'] ?? ['15', '16', '17', '18', '20', '21'];
@@ -250,7 +271,6 @@ function crm_normalize_product(array $input, ?array $existing = null): array
     )));
 
     $id = $existing['id'] ?? ('style-' . bin2hex(random_bytes(6)));
-    $alt = $existing['alt'] ?? $name;
     $active = isset($input['active']) ? filter_var($input['active'], FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) : true;
     if ($active === null) {
         throw new InvalidArgumentException('Visibility setting is invalid.');
@@ -268,6 +288,15 @@ function crm_normalize_product(array $input, ?array $existing = null): array
     if ($priceIsSample === null) {
         throw new InvalidArgumentException('Sample-price setting is invalid.');
     }
+    $stockStatus = $input['stockStatus'] ?? $existing['stockStatus'] ?? 'check-availability';
+    if (!is_string($stockStatus) || !in_array($stockStatus, ['in-stock', 'out-of-stock', 'check-availability'], true)) {
+        throw new InvalidArgumentException('Choose a valid stock status.');
+    }
+    $deliveryTime = crm_clean_text($input['deliveryTime'] ?? $existing['deliveryTime'] ?? 'Confirm with team', 80, 'Delivery time');
+    if ($deliveryTime === '') {
+        throw new InvalidArgumentException('Enter a delivery estimate or "Confirm with team".');
+    }
+    $alt = crm_clean_text($input['alt'] ?? $existing['alt'] ?? $name, 160, 'Photo description');
 
     return [
         'id' => $id,
@@ -275,10 +304,12 @@ function crm_normalize_product(array $input, ?array $existing = null): array
         'style' => $style,
         'category' => $category,
         'image' => $image,
-        'alt' => $alt,
+        'alt' => $alt !== '' ? $alt : $name,
         'summary' => $summary,
         'sizes' => $sizes,
         'active' => $active,
+        'stockStatus' => $stockStatus,
+        'deliveryTime' => $deliveryTime,
         'startingPriceUsd' => $startingPriceUsd,
         'startingPriceZwg' => $startingPriceZwg,
         'priceIsSample' => $priceIsSample,
