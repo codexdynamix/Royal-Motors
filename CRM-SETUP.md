@@ -1,6 +1,7 @@
 # Royal Motors CRM deployment
 
-The Hostinger workflow builds the storefront and deploys it over FTP. CRM
+The Hostinger workflow builds the storefront and deploys it over explicit FTPS
+on port 21. CRM
 customer data is stored in `public/storage/`, which is blocked from direct web
 access by its `.htaccess` file. Do not commit files from that directory.
 
