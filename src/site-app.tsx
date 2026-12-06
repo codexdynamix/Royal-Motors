@@ -419,12 +419,6 @@ function ServicesPage() {
 
   return (
     <main className="store-page">
-      <section className="store-page-hero store-page-hero-services">
-        <p className="eyebrow">GOOD WHEELS. PROPERLY FITTED.</p>
-        <h1>From our workshop<br /><em>to your road.</em></h1>
-        <p>Choose your wheel style with confidence. We’ll confirm the fit, take care of the workshop details and help arrange delivery where you need it.</p>
-        <a className="catalogue-button" href="/#enquire">Plan my fitment <ArrowRight size={16} /></a>
-      </section>
       <section className="service-content">
         <div className="service-intro">
           <p className="eyebrow">FITMENT & DELIVERY</p>
@@ -459,12 +453,6 @@ function ServicesPage() {
 function AboutPage() {
   return (
     <main className="store-page">
-      <section className="store-page-hero store-page-hero-about">
-        <p className="eyebrow">THE ROYAL MOTORS APPROACH</p>
-        <h1>Good advice.<br /><em>A better drive.</em></h1>
-        <p>Royal Motors helps drivers find wheel styles that suit their vehicle, their budget and Zimbabwe’s roads—with clear fitment advice from our Harare workshop.</p>
-        <a className="catalogue-button" href="/shop">Explore wheel styles <ArrowRight size={16} /></a>
-      </section>
       <section className="about-content">
         <div className="about-image">
           <img src="/media/stance.jpg" alt="Alloy wheel fitted to a luxury SUV" loading="lazy" />

@@ -215,59 +215,17 @@
   min-height: 70vh;
 }
 
-.store-page-hero {
-  display: grid;
-  justify-items: center;
-  padding: clamp(74px, 10vw, 124px) 24px clamp(68px, 9vw, 106px);
-  border-bottom: 1px solid var(--line);
-  background:
-    radial-gradient(ellipse at 50% 0, rgba(225, 6, 0, 0.16), transparent 56%),
-    #0b0b0b;
-  text-align: center;
-}
-
-.store-page-hero .eyebrow {
-  margin-bottom: 20px;
-}
-
-.store-page-hero h1,
 .contact-intro h1 {
   font-size: clamp(48px, 7vw, 84px);
   line-height: 0.98;
 }
 
-.store-page-hero h1 em,
 .contact-intro h1 em,
 .service-intro h2 em,
 .delivery-panel h2 em,
 .about-copy h2 em {
   color: var(--gold);
   font-style: normal;
-}
-
-.store-page-hero > p:not(.eyebrow) {
-  max-width: 610px;
-  margin-top: 20px;
-  color: #b4b4b6;
-  font-size: 14px;
-}
-
-.store-page-hero .catalogue-button {
-  margin-top: 27px;
-}
-
-.store-page-hero-services {
-  background:
-    linear-gradient(rgba(10, 10, 10, 0.72), rgba(10, 10, 10, 0.94)),
-    url("/media/stance.jpg") center 48% / cover,
-    #0b0b0b;
-}
-
-.store-page-hero-about {
-  background:
-    linear-gradient(rgba(10, 10, 10, 0.64), rgba(10, 10, 10, 0.94)),
-    url("/media/slide-3.jpg") center 45% / cover,
-    #0b0b0b;
 }
 
 .catalogue-browser,
@@ -279,6 +237,11 @@
 }
 
 .store-page > .catalogue-browser {
+  padding-top: clamp(34px, 5vw, 58px);
+}
+
+.store-page > .service-content,
+.store-page > .about-content {
   padding-top: clamp(34px, 5vw, 58px);
 }
 
@@ -1032,17 +995,8 @@
     gap: 13px;
   }
 
-  .store-page-hero {
-    padding: 68px 22px 62px;
-  }
-
-  .store-page-hero h1,
   .contact-intro h1 {
     font-size: 48px;
-  }
-
-  .store-page-hero > p:not(.eyebrow) {
-    font-size: 12px;
   }
 
   .catalogue-browser,
