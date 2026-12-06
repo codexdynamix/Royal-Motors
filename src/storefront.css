@@ -3445,6 +3445,38 @@
   color: #b51e19;
 }
 
+.crm-export-button {
+  display: inline-flex;
+  min-height: 36px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 13px;
+  border-color: #f0d4d1;
+  border-radius: 8px;
+  color: #a92320;
+  background: #fff7f6;
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+}
+
+.crm-export-button svg {
+  flex: 0 0 auto;
+  color: #c32721;
+}
+
+.crm-export-button:hover:not(:disabled) {
+  border-color: #e6b6b2;
+  color: #8f1916;
+  background: #fff0ef;
+}
+
+.crm-export-button:active:not(:disabled) {
+  background: #ffe8e6;
+}
+
 .crm-pagination {
   border-top-color: #ececef;
   color: #737780;

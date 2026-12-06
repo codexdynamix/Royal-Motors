@@ -1378,7 +1378,7 @@ export function SiteCRM() {
                     </select>
                   </label>
                   <button
-                    className="crm-visibility-button"
+                    className="crm-visibility-button crm-export-button"
                     type="button"
                     onClick={() => downloadCsv("royal-motors-enquiries.csv", ["Name", "Phone", "Vehicle", "Wheel request", "Received", "Status", "Assigned to", "Follow-up", "Customer notes"], filteredLeads.map((lead) => [lead.name, lead.phone, `${lead.make} ${lead.yearModel}`, `${lead.inches} ${lead.holes}`, lead.createdAt, lead.status, lead.assignedTo ?? "", lead.followUpAt ?? "", lead.notes]))}
                   >
@@ -1483,7 +1483,7 @@ export function SiteCRM() {
                 </div>
                 {productView === "catalogue" && (
                   <div className="crm-table-actions">
-                    <button className="crm-visibility-button" type="button" onClick={() => downloadCsv("royal-motors-inventory.csv", ["Name", "SKU", "Category", "Quantity on hand", "Reorder level", "Supplier", "Stock status", "Delivery estimate", "USD price", "ZWG price", "Visible"], filteredProducts.map((product) => [product.name, product.sku ?? "", product.category, product.quantityOnHand ?? "", product.reorderLevel ?? 0, product.supplier ?? "", product.stockStatus, product.deliveryTime, product.startingPriceUsd ?? "", product.startingPriceZwg ?? "", product.active ? "Yes" : "No"]))}>
+                    <button className="crm-visibility-button crm-export-button" type="button" onClick={() => downloadCsv("royal-motors-inventory.csv", ["Name", "SKU", "Category", "Quantity on hand", "Reorder level", "Supplier", "Stock status", "Delivery estimate", "USD price", "ZWG price", "Visible"], filteredProducts.map((product) => [product.name, product.sku ?? "", product.category, product.quantityOnHand ?? "", product.reorderLevel ?? 0, product.supplier ?? "", product.stockStatus, product.deliveryTime, product.startingPriceUsd ?? "", product.startingPriceZwg ?? "", product.active ? "Yes" : "No"]))}>
                       <Download size={14} /> Export inventory
                     </button>
                     <button
@@ -1681,7 +1681,7 @@ export function SiteCRM() {
                 <div><h2>Quotes & orders</h2><p>{filteredSales.length} sales records · {lowStockProducts} products at or below reorder level</p></div>
                 <div className="crm-table-actions">
                   <button
-                    className="crm-visibility-button"
+                    className="crm-visibility-button crm-export-button"
                     type="button"
                     onClick={() => downloadCsv("royal-motors-sales.csv", ["Type", "Status", "Customer", "Phone", "Item", "Quantity", "Currency", "Total", "Paid", "Balance", "Delivery status", "Tracking reference", "Created"], filteredSales.map((sale) => {
                       const paid = sale.payments.reduce((sum, payment) => sum + payment.amount, 0);
@@ -1865,7 +1865,7 @@ export function SiteCRM() {
               <div className="crm-table-heading">
                 <div><h2>Recent activity</h2><p>{activity.length} recorded events · latest {Math.min(activity.length, 1000)} retained</p></div>
                 <div className="crm-table-actions">
-                  <button className="crm-visibility-button" type="button" onClick={() => downloadCsv("royal-motors-crm-activity.csv", ["Date", "Action", "Description", "Record ID"], filteredActivity.map((item) => [item.createdAt, item.action, item.description, item.recordId ?? ""]))}>
+                  <button className="crm-visibility-button crm-export-button" type="button" onClick={() => downloadCsv("royal-motors-crm-activity.csv", ["Date", "Action", "Description", "Record ID"], filteredActivity.map((item) => [item.createdAt, item.action, item.description, item.recordId ?? ""]))}>
                     <Download size={14} /> Export activity
                   </button>
                   <button className="crm-primary-button" type="button" onClick={downloadBackup}><Download size={15} /> Download full backup</button>
