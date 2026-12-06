@@ -21,6 +21,15 @@ jobs:
         with:
           node-version: 22
 
+      - name: Lint CRM PHP
+        run: |
+          if ! command -v php >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install --no-install-recommends --yes php-cli
+          fi
+          php -l public/api/crm.php
+          php -l public/private/crm-storage.php
+
       - name: Build storefront for Hostinger
         run: |
           npm install --no-audit --no-fund
@@ -30,6 +39,7 @@ jobs:
         env:
           ROYAL_CRM_ADMIN_EMAIL: ${{ secrets.ROYAL_CRM_ADMIN_EMAIL }}
           ROYAL_CRM_ADMIN_PASSWORD: ${{ secrets.ROYAL_CRM_ADMIN_PASSWORD }}
+          ROYAL_CRM_MAIL_FROM: ${{ secrets.ROYAL_CRM_MAIL_FROM }}
         run: node scripts/write-crm-config.mjs
 
       - name: Deploy website to Hostinger
@@ -62,3 +72,4 @@ jobs:
             src/**
             public/
             public/**
+            storage/crm-config.json

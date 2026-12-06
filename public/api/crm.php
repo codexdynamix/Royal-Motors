@@ -65,9 +65,147 @@ function crm_require_csrf(): void
 
 function crm_require_login(): void
 {
-    if (!isset($_SESSION['adminEmail'], $_SESSION['csrf'])) {
+    if (!isset($_SESSION['csrf']) || !crm_session_authenticated()) {
+        unset($_SESSION['adminEmail'], $_SESSION['authVersion']);
         crm_respond(401, ['success' => false, 'message' => 'Please sign in again to continue.']);
     }
+}
+
+function crm_session_authenticated(): bool
+{
+    $config = crm_auth_config();
+    if (
+        $config === null ||
+        !is_string($_SESSION['adminEmail'] ?? null) ||
+        !is_string($_SESSION['authVersion'] ?? null)
+    ) {
+        return false;
+    }
+
+    return hash_equals($config['adminEmail'], $_SESSION['adminEmail'])
+        && hash_equals($config['authVersion'], $_SESSION['authVersion']);
+}
+
+function crm_password_matches(mixed $password, array $config): bool
+{
+    if (!is_string($password) || strlen($password) > 1024) return false;
+    $candidate = hash_pbkdf2('sha256', $password, $config['passwordSalt'], $config['iterations'], 64, false);
+    return hash_equals($config['passwordHash'], $candidate);
+}
+
+function crm_validate_new_password(mixed $password): string
+{
+    if (!is_string($password) || strlen($password) < 12 || strlen($password) > 1024) {
+        throw new InvalidArgumentException('Use a new password with at least 12 characters.');
+    }
+    return $password;
+}
+
+function crm_request_password_reset(string $email, string $ip): never
+{
+    $email = strtolower(trim($email));
+    $config = crm_auth_config();
+    $emailMatches = $config !== null
+        && filter_var($email, FILTER_VALIDATE_EMAIL)
+        && hash_equals(strtolower($config['adminEmail']), $email);
+    $emailKey = hash('sha256', $email);
+    $ipKey = hash('sha256', $ip);
+    $now = time();
+    $code = null;
+    $shouldSend = false;
+
+    crm_update_password_reset_state(static function (array $state) use ($emailMatches, $emailKey, $ipKey, $now, $config, &$code, &$shouldSend): array {
+        $state['emails'] = is_array($state['emails'] ?? null) ? $state['emails'] : [];
+        $state['ips'] = is_array($state['ips'] ?? null) ? $state['ips'] : [];
+        $ipRecord = $state['ips'][$ipKey] ?? ['windowStarted' => $now, 'count' => 0];
+        if ($now - (int)$ipRecord['windowStarted'] >= 3600) {
+            $ipRecord = ['windowStarted' => $now, 'count' => 0];
+        }
+        $ipAllowed = (int)$ipRecord['count'] < 10;
+        $ipRecord['count'] = (int)$ipRecord['count'] + 1;
+        $state['ips'][$ipKey] = $ipRecord;
+
+        if ($emailMatches && $ipAllowed && $config !== null) {
+            $record = $state['emails'][$emailKey] ?? ['windowStarted' => $now, 'sentCount' => 0, 'lastSent' => 0];
+            if ($now - (int)$record['windowStarted'] >= 3600) {
+                $record = ['windowStarted' => $now, 'sentCount' => 0, 'lastSent' => 0];
+            }
+            if ((int)$record['sentCount'] < 5 && $now - (int)$record['lastSent'] >= 60) {
+                $code = (string)random_int(100000, 999999);
+                $record['codeHash'] = password_hash($code, PASSWORD_DEFAULT);
+                $record['expiresAt'] = $now + 600;
+                $record['attempts'] = 0;
+                $record['authVersion'] = $config['authVersion'];
+                $record['sentCount'] = (int)$record['sentCount'] + 1;
+                $record['lastSent'] = $now;
+                $state['emails'][$emailKey] = $record;
+                $shouldSend = true;
+            }
+        }
+
+        $state['emails'] = array_slice($state['emails'], -500, null, true);
+        $state['ips'] = array_slice($state['ips'], -500, null, true);
+        return $state;
+    });
+
+    if ($shouldSend && $config !== null && is_string($code)) {
+        $subject = 'Royal Motors CRM recovery code';
+        $message = "Your Royal Motors CRM password reset code is {$code}.\n\nThis code expires in 10 minutes and can only be used once. If you did not request this, you can ignore this email.";
+        $headers = [
+            'From' => 'Royal Motors CRM <' . $config['mailFrom'] . '>',
+            'Content-Type' => 'text/plain; charset=UTF-8',
+            'X-Mailer' => 'Royal Motors CRM',
+        ];
+        if (!function_exists('mail') || !mail($config['adminEmail'], $subject, $message, $headers)) {
+            crm_update_password_reset_state(static function (array $state) use ($emailKey): array {
+                if (is_array($state['emails'][$emailKey] ?? null)) {
+                    unset($state['emails'][$emailKey]['codeHash'], $state['emails'][$emailKey]['expiresAt'], $state['emails'][$emailKey]['authVersion']);
+                }
+                return $state;
+            });
+            error_log('[Royal Motors CRM] Password recovery email could not be sent.');
+            crm_respond(503, ['success' => false, 'message' => 'Password recovery email could not be sent. Check the hosting email service and try again.']);
+        }
+    }
+
+    crm_respond(200, [
+        'success' => true,
+        'message' => 'If this address matches the CRM admin account, a recovery code will arrive shortly. Check spam; codes can be requested once per minute.',
+    ]);
+}
+
+function crm_consume_password_reset_code(string $email, string $code, string $authVersion): bool
+{
+    $emailKey = hash('sha256', strtolower(trim($email)));
+    $now = time();
+    $valid = false;
+    crm_update_password_reset_state(static function (array $state) use ($emailKey, $code, $authVersion, $now, &$valid): array {
+        $state['emails'] = is_array($state['emails'] ?? null) ? $state['emails'] : [];
+        $record = $state['emails'][$emailKey] ?? null;
+        if (
+            !is_array($record) ||
+            !is_string($record['codeHash'] ?? null) ||
+            !is_string($record['authVersion'] ?? null) ||
+            !hash_equals($authVersion, $record['authVersion']) ||
+            (int)($record['expiresAt'] ?? 0) < $now ||
+            (int)($record['attempts'] ?? 0) >= 5
+        ) {
+            return $state;
+        }
+
+        if (password_verify($code, $record['codeHash'])) {
+            unset($state['emails'][$emailKey]);
+            $valid = true;
+        } else {
+            $record['attempts'] = (int)$record['attempts'] + 1;
+            if ($record['attempts'] >= 5) {
+                unset($record['codeHash'], $record['expiresAt'], $record['authVersion']);
+            }
+            $state['emails'][$emailKey] = $record;
+        }
+        return $state;
+    });
+    return $valid;
 }
 
 function crm_get_product(array $state, string $id): ?array
@@ -148,10 +286,15 @@ try {
     crm_start_session();
     if ($method === 'GET' && $action === 'bootstrap') {
         if (!isset($_SESSION['csrf'])) $_SESSION['csrf'] = bin2hex(random_bytes(32));
+        $authenticated = crm_session_authenticated();
+        if (!$authenticated) {
+            unset($_SESSION['adminEmail'], $_SESSION['authVersion']);
+        }
         crm_respond(200, [
             'success' => true,
             'configured' => crm_auth_config() !== null,
-            'authenticated' => isset($_SESSION['adminEmail']),
+            'authenticated' => $authenticated,
+            'user' => $authenticated ? ['email' => $_SESSION['adminEmail']] : null,
             'csrf' => $_SESSION['csrf'],
         ]);
     }
@@ -205,11 +348,7 @@ try {
         }
         $email = strtolower(trim((string)($input['email'] ?? '')));
         $password = $input['password'] ?? null;
-        $validPassword = false;
-        if (is_string($password) && strlen($password) <= 1024) {
-            $candidate = hash_pbkdf2('sha256', $password, $config['passwordSalt'], $config['iterations'], 64, false);
-            $validPassword = hash_equals($config['passwordHash'], $candidate);
-        }
+        $validPassword = crm_password_matches($password, $config);
         if (!hash_equals(strtolower($config['adminEmail']), $email) || !$validPassword) {
             crm_record_login_failure($ip);
             crm_respond(401, ['success' => false, 'message' => 'Email or password is incorrect.']);
@@ -218,18 +357,106 @@ try {
             crm_respond(503, ['success' => false, 'message' => 'Sign-in could not be completed.']);
         }
         $_SESSION['adminEmail'] = $config['adminEmail'];
+        $_SESSION['authVersion'] = $config['authVersion'];
         $_SESSION['csrf'] = bin2hex(random_bytes(32));
         crm_update_state(static function (array $state): array {
             crm_record_activity($state, 'admin_login', 'Admin session started');
             return $state;
         });
-        crm_respond(200, ['success' => true, 'csrf' => $_SESSION['csrf']]);
+        crm_respond(200, ['success' => true, 'csrf' => $_SESSION['csrf'], 'user' => ['email' => $config['adminEmail']]]);
+    }
+
+    if ($action === 'request-password-reset') {
+        $email = $input['email'] ?? '';
+        crm_request_password_reset(is_string($email) ? $email : '', (string)($_SERVER['REMOTE_ADDR'] ?? 'unknown'));
+    }
+
+    if ($action === 'reset-password') {
+        $email = strtolower(trim(is_string($input['email'] ?? null) ? $input['email'] : ''));
+        $code = $input['code'] ?? '';
+        $newPassword = crm_validate_new_password($input['newPassword'] ?? null);
+        $config = crm_auth_config();
+        if (
+            $config === null ||
+            !filter_var($email, FILTER_VALIDATE_EMAIL) ||
+            !hash_equals(strtolower($config['adminEmail']), $email) ||
+            !is_string($code) ||
+            !preg_match('/^\d{6}$/', $code) ||
+            !crm_consume_password_reset_code($email, $code, $config['authVersion'])
+        ) {
+            throw new InvalidArgumentException('The recovery code is invalid or expired. Request a new code and try again.');
+        }
+        $updated = crm_update_auth_config(static function (array $current) use ($email, $newPassword, $config): array {
+            if (
+                !hash_equals(strtolower($current['adminEmail']), $email) ||
+                !hash_equals($current['authVersion'], $config['authVersion'])
+            ) {
+                throw new InvalidArgumentException('The recovery code is invalid or expired. Request a new code and try again.');
+            }
+            $current['passwordSalt'] = bin2hex(random_bytes(16));
+            $current['passwordHash'] = hash_pbkdf2('sha256', $newPassword, $current['passwordSalt'], $current['iterations'], 64, false);
+            $current['authVersion'] = bin2hex(random_bytes(32));
+            return $current;
+        });
+        unset($_SESSION['adminEmail'], $_SESSION['authVersion']);
+        if (!session_regenerate_id(true)) {
+            crm_respond(503, ['success' => false, 'message' => 'Your password was reset. Sign in with your new password.']);
+        }
+        $_SESSION['csrf'] = bin2hex(random_bytes(32));
+        crm_respond(200, ['success' => true, 'csrf' => $_SESSION['csrf'], 'message' => 'Your password has been reset. Sign in with your new password.']);
     }
 
     crm_require_login();
 
+    if ($action === 'update-credentials') {
+        $currentPassword = $input['currentPassword'] ?? null;
+        if (!is_string($currentPassword) || $currentPassword === '') {
+            throw new InvalidArgumentException('Enter your current password to confirm this change.');
+        }
+        $newEmail = $input['newEmail'] ?? null;
+        if ($newEmail !== null && (!is_string($newEmail) || !filter_var(trim($newEmail), FILTER_VALIDATE_EMAIL))) {
+            throw new InvalidArgumentException('Enter a valid admin email address.');
+        }
+        $newPassword = $input['newPassword'] ?? null;
+        if ($newPassword !== null && $newPassword !== '') {
+            $newPassword = crm_validate_new_password($newPassword);
+        } else {
+            $newPassword = null;
+        }
+        $updated = crm_update_auth_config(static function (array $config) use ($currentPassword, $newEmail, $newPassword): array {
+            if (!crm_password_matches($currentPassword, $config)) {
+                throw new InvalidArgumentException('Your current password is incorrect.');
+            }
+            $email = $newEmail !== null ? strtolower(trim($newEmail)) : $config['adminEmail'];
+            $emailChanged = !hash_equals(strtolower($config['adminEmail']), $email);
+            $passwordChanged = $newPassword !== null;
+            if (!$emailChanged && !$passwordChanged) {
+                throw new InvalidArgumentException('Enter a new email address or password.');
+            }
+            $config['adminEmail'] = $email;
+            if ($passwordChanged) {
+                $config['passwordSalt'] = bin2hex(random_bytes(16));
+                $config['passwordHash'] = hash_pbkdf2('sha256', $newPassword, $config['passwordSalt'], $config['iterations'], 64, false);
+            }
+            $config['authVersion'] = bin2hex(random_bytes(32));
+            return $config;
+        });
+        if (!session_regenerate_id(true)) {
+            unset($_SESSION['adminEmail'], $_SESSION['authVersion']);
+            crm_respond(503, ['success' => false, 'message' => 'Your credentials were saved. Sign in again with the updated credentials.']);
+        }
+        $_SESSION['adminEmail'] = $updated['adminEmail'];
+        $_SESSION['authVersion'] = $updated['authVersion'];
+        $_SESSION['csrf'] = bin2hex(random_bytes(32));
+        crm_respond(200, [
+            'success' => true,
+            'user' => ['email' => $updated['adminEmail']],
+            'csrf' => $_SESSION['csrf'],
+        ]);
+    }
+
     if ($action === 'logout') {
-        unset($_SESSION['adminEmail']);
+        unset($_SESSION['adminEmail'], $_SESSION['authVersion']);
         if (!session_regenerate_id(true)) {
             crm_respond(503, ['success' => false, 'message' => 'Sign-out could not be completed.']);
         }

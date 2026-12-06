@@ -11,6 +11,8 @@ In the GitHub repository, add these Actions secrets:
 
 - `ROYAL_CRM_ADMIN_EMAIL` — the email address to use for CRM sign-in.
 - `ROYAL_CRM_ADMIN_PASSWORD` — the matching password (1 to 1024 characters).
+- `ROYAL_CRM_MAIL_FROM` — optional sender address for recovery messages. Defaults
+  to `no-reply@royalmotorszw.com`.
 
 The deployment generates a salted PBKDF2 password verifier and places it in
 the protected storage directory. The password itself is not added to the
@@ -19,9 +21,21 @@ customer data, separate from Omnicore. Create a dedicated Royal Motors email
 and password; do not reuse Omnicore credentials or paste the password into chat
 or source code.
 
-If either secret is missing, the public storefront still deploys, but CRM
-sign-in stays disabled. After adding or changing the secrets, run the
-**Royal Motors Hostinger** workflow again to deploy the configuration.
+If either admin secret is missing during initial setup, the public storefront
+still deploys but CRM sign-in stays disabled. Add both secrets and run the
+**Royal Motors Hostinger** workflow to enable sign-in.
+
+After the first deployment, the protected `storage/crm-config.json` file is the
+live account source of truth and is excluded from FTP updates. Changing the
+admin email or password in CRM **Settings** persists across later deployments.
+Those changes do not update the GitHub Actions seed secrets, and changing the
+seed secrets alone will not change the live account.
+
+The login page's **Forgot password?** flow sends a six-digit, one-time code to
+the current admin email. Codes expire after 10 minutes and are rate-limited.
+Hostinger's PHP `mail()` service must be able to send from the configured
+sender address. If codes do not arrive, check spam and the Hostinger email
+service configuration.
 
 ## Customer enquiries
 

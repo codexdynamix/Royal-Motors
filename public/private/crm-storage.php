@@ -607,9 +607,17 @@ function crm_auth_config(): ?array
 {
     $configPath = crm_storage_dir() . '/crm-config.json';
     if (!is_file($configPath)) {
-        return null;
+        $seedPath = crm_storage_dir() . '/crm-config-seed.json';
+        if (!is_file($seedPath)) return null;
+        return crm_update_auth_config(static fn(array $config): array => $config);
     }
-    $contents = file_get_contents($configPath);
+
+    return crm_read_auth_config($configPath);
+}
+
+function crm_read_auth_config(string $path): ?array
+{
+    $contents = file_get_contents($path);
     $config = is_string($contents) ? json_decode($contents, true) : null;
     if (
         !is_array($config) ||
@@ -618,11 +626,93 @@ function crm_auth_config(): ?array
         !preg_match('/^[a-f0-9]{32}$/', $config['passwordSalt']) ||
         !is_string($config['passwordHash'] ?? null) ||
         !preg_match('/^[a-f0-9]{64}$/', $config['passwordHash']) ||
-        ($config['iterations'] ?? null) !== 310000
+        ($config['iterations'] ?? null) !== 310000 ||
+        !is_string($config['mailFrom'] ?? 'no-reply@royalmotorszw.com') ||
+        !filter_var($config['mailFrom'] ?? 'no-reply@royalmotorszw.com', FILTER_VALIDATE_EMAIL) ||
+        !is_string($config['authVersion'] ?? 'legacy') ||
+        !preg_match('/^(legacy|[a-f0-9]{64})$/', $config['authVersion'] ?? 'legacy')
     ) {
         return null;
     }
+    $config['mailFrom'] = $config['mailFrom'] ?? 'no-reply@royalmotorszw.com';
+    $config['authVersion'] = $config['authVersion'] ?? 'legacy';
     return $config;
+}
+
+function crm_update_auth_config(callable $update): array
+{
+    $directory = crm_storage_dir();
+    $path = $directory . '/crm-config.json';
+    $lock = fopen($directory . '/crm-config.lock', 'c');
+    if ($lock === false) {
+        throw new RuntimeException('CRM account settings are temporarily unavailable.');
+    }
+
+    try {
+        if (!flock($lock, LOCK_EX)) {
+            throw new RuntimeException('CRM account settings are temporarily unavailable.');
+        }
+        $readPath = is_file($path) ? $path : $directory . '/crm-config-seed.json';
+        $config = is_file($readPath) ? crm_read_auth_config($readPath) : null;
+        if ($config === null) {
+            throw new RuntimeException('Secure CRM sign-in has not been configured.');
+        }
+        $updated = $update($config);
+        $encoded = json_encode($updated, JSON_UNESCAPED_SLASHES);
+        if (!is_string($encoded)) {
+            throw new RuntimeException('CRM account settings could not be saved.');
+        }
+        $temporary = $path . '.' . bin2hex(random_bytes(8)) . '.tmp';
+        $written = file_put_contents($temporary, $encoded . "\n", LOCK_EX);
+        if ($written !== strlen($encoded) + 1) {
+            if (is_file($temporary)) unlink($temporary);
+            throw new RuntimeException('CRM account settings could not be saved.');
+        }
+        chmod($temporary, 0600);
+        if (!rename($temporary, $path)) {
+            if (is_file($temporary)) unlink($temporary);
+            throw new RuntimeException('CRM account settings could not be saved.');
+        }
+        return $updated;
+    } finally {
+        flock($lock, LOCK_UN);
+        fclose($lock);
+    }
+}
+
+function crm_update_password_reset_state(callable $update): array
+{
+    $path = crm_storage_dir() . '/password-reset-state.json';
+    $handle = fopen($path, 'c+');
+    if ($handle === false) {
+        throw new RuntimeException('Password recovery is temporarily unavailable.');
+    }
+    chmod($path, 0600);
+
+    try {
+        if (!flock($handle, LOCK_EX)) {
+            throw new RuntimeException('Password recovery is temporarily unavailable.');
+        }
+        rewind($handle);
+        $contents = stream_get_contents($handle);
+        $state = is_string($contents) && trim($contents) !== '' ? json_decode($contents, true) : [];
+        if (!is_array($state)) {
+            throw new RuntimeException('Password recovery data is unreadable. Contact the site administrator.');
+        }
+        $updated = $update($state);
+        $encoded = json_encode($updated, JSON_UNESCAPED_SLASHES);
+        if (!is_array($updated) || !is_string($encoded)) {
+            throw new RuntimeException('Password recovery could not be completed.');
+        }
+        rewind($handle);
+        if (!ftruncate($handle, 0) || fwrite($handle, $encoded) !== strlen($encoded) || !fflush($handle)) {
+            throw new RuntimeException('Password recovery could not be completed.');
+        }
+        return $updated;
+    } finally {
+        flock($handle, LOCK_UN);
+        fclose($handle);
+    }
 }
 
 function crm_login_allowed(string $ip): bool

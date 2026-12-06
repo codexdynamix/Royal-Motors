@@ -13,11 +13,14 @@ import {
   Download,
   FileText,
   History,
+  KeyRound,
   LogOut,
+  Mail,
   PackagePlus,
   Receipt,
   RefreshCw,
   Search,
+  Settings,
   ShieldCheck,
   Truck,
   Users,
@@ -290,9 +293,25 @@ export function SiteCRM() {
   const [csrf, setCsrf] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [adminEmail, setAdminEmail] = useState("");
+  const [settingsEmail, setSettingsEmail] = useState("");
+  const [emailCurrentPassword, setEmailCurrentPassword] = useState("");
+  const [passwordCurrentPassword, setPasswordCurrentPassword] = useState("");
+  const [newPasswordDraft, setNewPasswordDraft] = useState("");
+  const [confirmPasswordDraft, setConfirmPasswordDraft] = useState("");
+  const [settingsMessage, setSettingsMessage] = useState("");
+  const [credentialsBusy, setCredentialsBusy] = useState(false);
+  const [loginMode, setLoginMode] = useState<"sign-in" | "forgot">("sign-in");
+  const [resetEmail, setResetEmail] = useState("");
+  const [resetCode, setResetCode] = useState("");
+  const [resetPassword, setResetPassword] = useState("");
+  const [confirmResetPassword, setConfirmResetPassword] = useState("");
+  const [resetCodeRequested, setResetCodeRequested] = useState(false);
+  const [resetMessage, setResetMessage] = useState("");
+  const [resetBusy, setResetBusy] = useState(false);
   const [loginBusy, setLoginBusy] = useState(false);
   const [error, setError] = useState("");
-  const [tab, setTab] = useState<"enquiries" | "catalogue" | "sales" | "activity">("enquiries");
+  const [tab, setTab] = useState<"enquiries" | "catalogue" | "sales" | "activity" | "settings">("enquiries");
   const [leads, setLeads] = useState<EnquiryRecord[]>([]);
   const [products, setProducts] = useState<CatalogueProduct[]>(starterCatalogue);
   const [sales, setSales] = useState<SaleRecord[]>([]);
@@ -388,6 +407,8 @@ export function SiteCRM() {
         setCsrf(result.csrf ?? "");
         setConfigured(Boolean(result.configured));
         if (result.authenticated) {
+          setAdminEmail(result.user?.email ?? "");
+          setSettingsEmail(result.user?.email ?? "");
           await loadCRM();
           if (active) setAuthenticated(true);
         }
@@ -415,12 +436,96 @@ export function SiteCRM() {
       });
       setCsrf(result.csrf ?? csrf);
       setPassword("");
+      setAdminEmail(result.user?.email ?? email);
+      setSettingsEmail(result.user?.email ?? email);
       await loadCRM();
       setAuthenticated(true);
     } catch (loginError) {
       setError(loginError instanceof Error ? loginError.message : "Sign-in failed.");
     } finally {
       setLoginBusy(false);
+    }
+  }
+
+  async function requestPasswordResetCode() {
+    setResetBusy(true);
+    setError("");
+    setResetMessage("");
+    try {
+      const result = await crmRequest("request-password-reset", {
+        method: "POST",
+        csrf,
+        body: { email: resetEmail },
+      });
+      setResetCodeRequested(true);
+      setResetMessage(result.message ?? "If this address matches the CRM admin account, a recovery code will arrive shortly.");
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Could not request a recovery code.");
+    } finally {
+      setResetBusy(false);
+    }
+  }
+
+  async function handleRequestPasswordReset(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    await requestPasswordResetCode();
+  }
+
+  async function handleResetPassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (resetPassword !== confirmResetPassword) {
+      setError("The new passwords do not match.");
+      return;
+    }
+    setResetBusy(true);
+    setError("");
+    try {
+      const result = await crmRequest("reset-password", {
+        method: "POST",
+        csrf,
+        body: { email: resetEmail, code: resetCode, newPassword: resetPassword },
+      });
+      setCsrf(result.csrf ?? csrf);
+      setPassword("");
+      setEmail(resetEmail);
+      setLoginMode("sign-in");
+      setResetCodeRequested(false);
+      setResetCode("");
+      setResetPassword("");
+      setConfirmResetPassword("");
+      setResetMessage(result.message ?? "Your password has been reset. Sign in with your new password.");
+    } catch (resetError) {
+      setError(resetError instanceof Error ? resetError.message : "Could not reset the password.");
+    } finally {
+      setResetBusy(false);
+    }
+  }
+
+  async function updateCredentials(
+    event: FormEvent<HTMLFormElement>,
+    body: Record<string, unknown>,
+    successMessage: string,
+  ) {
+    event.preventDefault();
+    setCredentialsBusy(true);
+    setError("");
+    setSettingsMessage("");
+    try {
+      const result = await crmRequest("update-credentials", { method: "POST", csrf, body });
+      setCsrf(result.csrf ?? csrf);
+      const updatedEmail = result.user?.email ?? adminEmail;
+      setAdminEmail(updatedEmail);
+      setSettingsEmail(updatedEmail);
+      setEmail(updatedEmail);
+      setSettingsMessage(successMessage);
+      setEmailCurrentPassword("");
+      setPasswordCurrentPassword("");
+      setNewPasswordDraft("");
+      setConfirmPasswordDraft("");
+    } catch (updateError) {
+      setError(updateError instanceof Error ? updateError.message : "Could not update your CRM credentials.");
+    } finally {
+      setCredentialsBusy(false);
     }
   }
 
@@ -431,6 +536,7 @@ export function SiteCRM() {
       setAuthenticated(false);
       setLeads([]);
       setPassword("");
+      setAdminEmail("");
       setError("");
     } catch (logoutError) {
       setError(logoutError instanceof Error ? logoutError.message : "Could not sign out. Please try again.");
@@ -808,32 +914,106 @@ export function SiteCRM() {
             </div>
           )}
           {error && <p className="crm-error" role="alert">{error}</p>}
-          <form className="crm-login-form" onSubmit={handleLogin}>
-            <label>
-              <span>Email address</span>
-              <input
-                type="email"
-                autoComplete="username"
-                required
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-              />
-            </label>
-            <label>
-              <span>Password</span>
-              <input
-                type="password"
-                autoComplete="current-password"
-                required
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-              />
-            </label>
-            <button type="submit" className="crm-primary-button" disabled={loginBusy || !csrf || !configured}>
-              {loginBusy ? "Signing in…" : "Sign in securely"}
-            </button>
-          </form>
-          <p className="crm-login-security"><ShieldCheck size={14} /> Passwords are checked on the server and never saved in this browser.</p>
+          {resetMessage && <p className="crm-success" role="status">{resetMessage}</p>}
+          {loginMode === "sign-in" ? (
+            <>
+              <form className="crm-login-form" onSubmit={handleLogin}>
+                <label>
+                  <span>Email address</span>
+                  <input
+                    type="email"
+                    autoComplete="username"
+                    required
+                    value={email}
+                    onChange={(event) => setEmail(event.target.value)}
+                  />
+                </label>
+                <label>
+                  <span>Password</span>
+                  <input
+                    type="password"
+                    autoComplete="current-password"
+                    required
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                  />
+                </label>
+                <button type="submit" className="crm-primary-button" disabled={loginBusy || !csrf || !configured}>
+                  {loginBusy ? "Signing in…" : "Sign in securely"}
+                </button>
+              </form>
+              {configured && (
+                <button
+                  type="button"
+                  className="crm-text-button"
+                  onClick={() => {
+                    setResetEmail(email);
+                    setResetCodeRequested(false);
+                    setResetMessage("");
+                    setError("");
+                    setLoginMode("forgot");
+                  }}
+                >
+                  Forgot password?
+                </button>
+              )}
+              <p className="crm-login-security"><ShieldCheck size={14} /> Passwords are checked on the server and never saved in this browser.</p>
+            </>
+          ) : (
+            <section className="crm-recovery-panel">
+              <h2>Reset your password</h2>
+              <p>We’ll send a one-time recovery code to the admin email on file.</p>
+              {resetCodeRequested ? (
+                <form className="crm-login-form" onSubmit={handleResetPassword}>
+                  <label>
+                    <span>Admin email</span>
+                    <input type="email" autoComplete="username" required value={resetEmail} onChange={(event) => setResetEmail(event.target.value)} />
+                  </label>
+                  <label>
+                    <span>Six-digit email code</span>
+                    <input inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required value={resetCode} onChange={(event) => setResetCode(event.target.value.replace(/\D/g, "").slice(0, 6))} />
+                  </label>
+                  <label>
+                    <span>New password</span>
+                    <input type="password" autoComplete="new-password" minLength={12} maxLength={1024} required value={resetPassword} onChange={(event) => setResetPassword(event.target.value)} />
+                  </label>
+                  <label>
+                    <span>Confirm new password</span>
+                    <input type="password" autoComplete="new-password" minLength={12} maxLength={1024} required value={confirmResetPassword} onChange={(event) => setConfirmResetPassword(event.target.value)} />
+                  </label>
+                  <button type="submit" className="crm-primary-button" disabled={resetBusy || !csrf}>
+                    {resetBusy ? "Updating password…" : "Reset password"}
+                  </button>
+                </form>
+              ) : (
+                <form className="crm-login-form" onSubmit={handleRequestPasswordReset}>
+                  <label>
+                    <span>Admin email</span>
+                    <input type="email" autoComplete="username" required value={resetEmail} onChange={(event) => setResetEmail(event.target.value)} />
+                  </label>
+                  <button type="submit" className="crm-primary-button" disabled={resetBusy || !csrf || !configured}>
+                    {resetBusy ? "Sending code…" : "Send recovery code"}
+                  </button>
+                </form>
+              )}
+              {resetCodeRequested && (
+                <button type="button" className="crm-text-button" disabled={resetBusy} onClick={() => void requestPasswordResetCode()}>
+                  Send another code
+                </button>
+              )}
+              <button
+                type="button"
+                className="crm-text-button"
+                onClick={() => {
+                  setLoginMode("sign-in");
+                  setResetMessage("");
+                  setError("");
+                }}
+              >
+                Back to sign in
+              </button>
+            </section>
+          )}
         </section>
       </main>
     );
@@ -866,6 +1046,9 @@ export function SiteCRM() {
           <button type="button" className={tab === "activity" ? "is-current" : ""} onClick={() => setTab("activity")}>
             <History size={17} /> Activity & reports
           </button>
+          <button type="button" className={tab === "settings" ? "is-current" : ""} onClick={() => { setTab("settings"); setSettingsEmail(adminEmail); setSettingsMessage(""); setError(""); }}>
+            <Settings size={17} /> Settings
+          </button>
           <div className="crm-rail-bottom">
             <a href="/" className="crm-back-to-site">View public website <ArrowUpRight size={15} /></a>
           </div>
@@ -876,9 +1059,9 @@ export function SiteCRM() {
           <div className="crm-page-heading">
             <div>
               <p className="crm-overline">
-                {tab === "enquiries" ? "CUSTOMER RELATIONSHIPS" : tab === "catalogue" ? "PUBLIC STORE CONTENT" : tab === "sales" ? "SALES OPERATIONS" : "OPERATIONS OVERVIEW"}
+                {tab === "enquiries" ? "CUSTOMER RELATIONSHIPS" : tab === "catalogue" ? "PUBLIC STORE CONTENT" : tab === "sales" ? "SALES OPERATIONS" : tab === "activity" ? "OPERATIONS OVERVIEW" : "ACCOUNT SECURITY"}
               </p>
-              <h1>{tab === "enquiries" ? "Fitment enquiries" : tab === "catalogue" ? "Wheel catalogue" : tab === "sales" ? "Quotes & orders" : "Activity & reports"}</h1>
+              <h1>{tab === "enquiries" ? "Fitment enquiries" : tab === "catalogue" ? "Wheel catalogue" : tab === "sales" ? "Quotes & orders" : tab === "activity" ? "Activity & reports" : "Account settings"}</h1>
               <p>
                 {tab === "enquiries"
                   ? "Track customer requests, ownership, private notes, and follow-up dates."
@@ -886,7 +1069,9 @@ export function SiteCRM() {
                     ? "Manage product photos, categories, prices, sizes, stock, and suppliers."
                     : tab === "sales"
                       ? "Create quotes, turn accepted quotes into orders, and track manual payments and delivery."
-                      : "Review CRM changes and download protected exports and backups."}
+                      : tab === "activity"
+                        ? "Review CRM changes and download protected exports and backups."
+                        : "Update your admin email and password."}
               </p>
             </div>
             <button className="crm-refresh-button" type="button" onClick={refreshData}><RefreshCw size={15} /> Refresh</button>
@@ -899,14 +1084,14 @@ export function SiteCRM() {
               <article><span>PAYMENTS RECORDED</span><strong>{formatCurrency(totalPaidUsd, "USD")} / {formatCurrency(totalPaidZwg, "ZWG")}</strong><small><Check size={14} /> Recorded by currency</small></article>
               <article><span>LOW STOCK</span><strong>{lowStockProducts}</strong><small><Box size={14} /> At or below reorder level</small></article>
             </div>
-          ) : (
+          ) : tab !== "settings" ? (
             <div className="crm-kpi-grid">
               <article><span>ALL ENQUIRIES</span><strong>{leads.length}</strong><small><Users size={14} /> Customer requests received</small></article>
               <article><span>NEW</span><strong>{newEnquiries}</strong><small><ClipboardList size={14} /> Awaiting first response</small></article>
               <article><span>IN PROGRESS</span><strong>{workingLeads}</strong><small><RefreshCw size={14} /> Contacted or quoted</small></article>
               <article><span>WON</span><strong>{wonEnquiries}</strong><small><Check size={14} /> Completed enquiries</small></article>
             </div>
-          )}
+          ) : null}
 
           {tab === "enquiries" && dueFollowUps > 0 && (
             <div className="crm-follow-up-alert" role="status">
@@ -915,7 +1100,7 @@ export function SiteCRM() {
             </div>
           )}
 
-          <div className="crm-section-toolbar">
+          {tab !== "settings" && <div className="crm-section-toolbar">
             <div className="crm-tab-switch" role="tablist" aria-label="CRM workspace">
               <button type="button" role="tab" aria-selected={tab === "enquiries"} onClick={() => setTab("enquiries")}>Enquiries</button>
               <button type="button" role="tab" aria-selected={tab === "catalogue"} onClick={() => setTab("catalogue")}>Catalogue</button>
@@ -982,9 +1167,48 @@ export function SiteCRM() {
                 </label>
               </>
             )}
-          </div>
+          </div>}
 
-          {tab === "enquiries" ? (
+          {tab === "settings" ? (
+            <section className="crm-settings-grid" aria-label="Account settings">
+              <article className="crm-settings-card">
+                <div className="crm-settings-card-heading">
+                  <span><Mail size={17} /></span>
+                  <div><h2>Admin email</h2><p>Used to sign in and receive password recovery codes.</p></div>
+                </div>
+                <p className="crm-settings-current">Current email <strong>{adminEmail}</strong></p>
+                <form className="crm-settings-form" onSubmit={(event) => updateCredentials(event, { currentPassword: emailCurrentPassword, newEmail: settingsEmail }, "Admin email updated.")}>
+                  <label><span>New email address</span><input type="email" autoComplete="email" required value={settingsEmail} onChange={(event) => setSettingsEmail(event.target.value)} /></label>
+                  <label><span>Current password</span><input type="password" autoComplete="current-password" required value={emailCurrentPassword} onChange={(event) => setEmailCurrentPassword(event.target.value)} /></label>
+                  <button className="crm-primary-button" type="submit" disabled={credentialsBusy || !settingsEmail.trim() || settingsEmail.trim().toLowerCase() === adminEmail.toLowerCase()}>
+                    {credentialsBusy ? "Saving…" : "Update admin email"}
+                  </button>
+                </form>
+              </article>
+              <article className="crm-settings-card">
+                <div className="crm-settings-card-heading">
+                  <span><KeyRound size={17} /></span>
+                  <div><h2>Change password</h2><p>Use at least 12 characters. Other active sessions will be signed out.</p></div>
+                </div>
+                <form className="crm-settings-form" onSubmit={(event) => {
+                  if (newPasswordDraft !== confirmPasswordDraft) {
+                    event.preventDefault();
+                    setError("The new passwords do not match.");
+                    return;
+                  }
+                  void updateCredentials(event, { currentPassword: passwordCurrentPassword, newPassword: newPasswordDraft }, "Password updated. Other CRM sessions have been signed out.");
+                }}>
+                  <label><span>Current password</span><input type="password" autoComplete="current-password" required value={passwordCurrentPassword} onChange={(event) => setPasswordCurrentPassword(event.target.value)} /></label>
+                  <label><span>New password</span><input type="password" autoComplete="new-password" minLength={12} maxLength={1024} required value={newPasswordDraft} onChange={(event) => setNewPasswordDraft(event.target.value)} /></label>
+                  <label><span>Confirm new password</span><input type="password" autoComplete="new-password" minLength={12} maxLength={1024} required value={confirmPasswordDraft} onChange={(event) => setConfirmPasswordDraft(event.target.value)} /></label>
+                  <button className="crm-primary-button" type="submit" disabled={credentialsBusy}>
+                    {credentialsBusy ? "Saving…" : "Update password"}
+                  </button>
+                </form>
+              </article>
+              {settingsMessage && <p className="crm-success crm-settings-message" role="status">{settingsMessage}</p>}
+            </section>
+          ) : tab === "enquiries" ? (
             <section className="crm-table-card" aria-label="Customer enquiries">
               <div className="crm-table-heading">
                 <div><h2>Customer requests</h2><p>{filteredLeads.length} {filteredLeads.length === 1 ? "enquiry" : "enquiries"}</p></div>
@@ -1486,7 +1710,9 @@ export function SiteCRM() {
           )}
           <p className="crm-data-note">
             <ShieldCheck size={14} />
-            {tab === "sales"
+            {tab === "settings"
+              ? "Account changes are saved securely. Changing your password signs out other active CRM sessions."
+              : tab === "sales"
               ? "Payments are recorded manually; verify funds separately. Confirm order stock and delivery details before dispatch."
               : tab === "activity"
                 ? "The JSON backup contains customer and sales information and should be stored securely."
