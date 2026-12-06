@@ -13,7 +13,7 @@ import {
   ShieldCheck,
   Users,
 } from "lucide-react";
-import { starterCatalogue, wheelSizes, type CatalogueProduct } from "./shop-data";
+import { formatStartingPrices, starterCatalogue, wheelSizes, type CatalogueProduct } from "./shop-data";
 
 type LeadStatus = "New" | "Contacted" | "Quoted" | "Won" | "Closed";
 
@@ -104,12 +104,16 @@ export function SiteCRM() {
   const [savingId, setSavingId] = useState("");
   const [productFormOpen, setProductFormOpen] = useState(false);
   const [productBusy, setProductBusy] = useState(false);
+  const [editingProductId, setEditingProductId] = useState("");
   const [productDraft, setProductDraft] = useState({
     name: "",
     style: "",
     category: "Multi-spoke",
     image: WHEEL_IMAGES[0]!.value,
     summary: "",
+    startingPriceUsd: "",
+    startingPriceZwg: "",
+    priceIsSample: true,
   });
 
   async function loadCRM() {
@@ -201,28 +205,58 @@ export function SiteCRM() {
     }
   }
 
-  async function addProduct(event: FormEvent<HTMLFormElement>) {
+  function resetProductDraft() {
+    setProductDraft({
+      name: "",
+      style: "",
+      category: "Multi-spoke",
+      image: WHEEL_IMAGES[0]!.value,
+      summary: "",
+      startingPriceUsd: "",
+      startingPriceZwg: "",
+      priceIsSample: true,
+    });
+    setEditingProductId("");
+  }
+
+  function editProduct(product: CatalogueProduct) {
+    setProductDraft({
+      name: product.name,
+      style: product.style,
+      category: product.category,
+      image: product.image,
+      summary: product.summary,
+      startingPriceUsd: product.startingPriceUsd?.toString() ?? "",
+      startingPriceZwg: product.startingPriceZwg?.toString() ?? "",
+      priceIsSample: product.priceIsSample ?? false,
+    });
+    setEditingProductId(product.id);
+    setProductFormOpen(true);
+    window.requestAnimationFrame(() => {
+      document.getElementById("crm-product-form")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  }
+
+  async function saveProduct(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setProductBusy(true);
     setError("");
     try {
+      const currentProduct = products.find((product) => product.id === editingProductId);
       const result = await crmRequest("save-product", {
         method: "POST",
         csrf,
         body: {
+          ...(editingProductId ? { id: editingProductId } : {}),
           ...productDraft,
+          startingPriceUsd: Number(productDraft.startingPriceUsd),
+          startingPriceZwg: Number(productDraft.startingPriceZwg),
           sizes: [...wheelSizes],
-          active: true,
+          active: currentProduct?.active ?? true,
         },
       });
       setProducts(result.products ?? products);
-      setProductDraft({
-        name: "",
-        style: "",
-        category: "Multi-spoke",
-        image: WHEEL_IMAGES[0]!.value,
-        summary: "",
-      });
+      resetProductDraft();
       setProductFormOpen(false);
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : "Could not save this catalogue item.");
@@ -432,19 +466,50 @@ export function SiteCRM() {
             <section className="crm-table-card" aria-label="Wheel catalogue manager">
               <div className="crm-table-heading">
                 <div><h2>Website styles</h2><p>{products.filter((item) => item.active).length} currently visible to customers</p></div>
-                <button className="crm-primary-button crm-add-button" type="button" onClick={() => setProductFormOpen((open) => !open)}>
+                <button
+                  className="crm-primary-button crm-add-button"
+                  type="button"
+                  onClick={() => {
+                    if (productFormOpen) {
+                      setProductFormOpen(false);
+                      resetProductDraft();
+                    } else {
+                      resetProductDraft();
+                      setProductFormOpen(true);
+                    }
+                  }}
+                >
                   <PackagePlus size={16} /> {productFormOpen ? "Close form" : "Add wheel style"}
                 </button>
               </div>
               {productFormOpen && (
-                <form className="crm-product-form" onSubmit={addProduct}>
+                <form id="crm-product-form" className="crm-product-form" onSubmit={saveProduct}>
                   <label><span>Style name</span><input required maxLength={100} value={productDraft.name} onChange={(event) => setProductDraft({ ...productDraft, name: event.target.value })} /></label>
                   <label><span>Category</span><input required maxLength={40} value={productDraft.category} onChange={(event) => setProductDraft({ ...productDraft, category: event.target.value })} /></label>
                   <label><span>Style detail</span><input required maxLength={100} value={productDraft.style} onChange={(event) => setProductDraft({ ...productDraft, style: event.target.value })} /></label>
                   <label><span>Photo</span><select value={productDraft.image} onChange={(event) => setProductDraft({ ...productDraft, image: event.target.value })}>{WHEEL_IMAGES.map((image) => <option key={image.value} value={image.value}>{image.label}</option>)}</select></label>
                   <label className="crm-product-summary"><span>Customer-facing description</span><textarea required maxLength={240} rows={2} value={productDraft.summary} onChange={(event) => setProductDraft({ ...productDraft, summary: event.target.value })} /></label>
-                  <p className="crm-form-note">No price or stock level is published. Confirm size, availability and vehicle fitment with each customer.</p>
-                  <button className="crm-primary-button" type="submit" disabled={productBusy}>{productBusy ? "Saving…" : "Save style"}</button>
+                  <label>
+                    <span>Starting price (USD)</span>
+                    <input type="number" min="0.01" step="0.01" required value={productDraft.startingPriceUsd} onChange={(event) => setProductDraft({ ...productDraft, startingPriceUsd: event.target.value })} />
+                  </label>
+                  <label>
+                    <span>Starting price (ZWG)</span>
+                    <input type="number" min="0.01" step="0.01" required value={productDraft.startingPriceZwg} onChange={(event) => setProductDraft({ ...productDraft, startingPriceZwg: event.target.value })} />
+                  </label>
+                  <label className="crm-sample-price-toggle">
+                    <input type="checkbox" checked={productDraft.priceIsSample} onChange={(event) => setProductDraft({ ...productDraft, priceIsSample: event.target.checked })} />
+                    <span>Mark these prices as temporary samples shown to customers</span>
+                  </label>
+                  <p className="crm-form-note">Prices appear on the homepage and shop. Mark sample prices clearly; final prices can vary by size and fitment.</p>
+                  <div className="crm-product-form-actions">
+                    <button className="crm-primary-button" type="submit" disabled={productBusy}>{productBusy ? "Saving…" : editingProductId ? "Save changes" : "Add style"}</button>
+                    {editingProductId && (
+                      <button className="crm-visibility-button" type="button" onClick={() => { resetProductDraft(); setProductFormOpen(false); }}>
+                        Cancel
+                      </button>
+                    )}
+                  </div>
                 </form>
               )}
               <div className="crm-product-list">
@@ -454,11 +519,17 @@ export function SiteCRM() {
                     <div className="crm-product-info">
                       <strong>{product.name}</strong>
                       <span>{product.category} · {product.style}</span>
+                      <span className="crm-product-price">{formatStartingPrices(product) ?? "Prices not set"}{product.priceIsSample ? " · Sample" : ""}</span>
                     </div>
-                    <span className={`crm-product-state${product.active ? " is-live" : ""}`}>{product.active ? "Visible" : "Hidden"}</span>
-                    <button className="crm-visibility-button" type="button" disabled={savingId === product.id} onClick={() => toggleProduct(product)}>
-                      {product.active ? "Hide from site" : "Show on site"}
-                    </button>
+                    <div className="crm-product-actions">
+                      <span className={`crm-product-state${product.active ? " is-live" : ""}`}>{product.active ? "Visible" : "Hidden"}</span>
+                      <button className="crm-visibility-button" type="button" onClick={() => editProduct(product)}>
+                        Edit details & price
+                      </button>
+                      <button className="crm-visibility-button" type="button" disabled={savingId === product.id} onClick={() => toggleProduct(product)}>
+                        {product.active ? "Hide from site" : "Show on site"}
+                      </button>
+                    </div>
                   </article>
                 ))}
                 {filteredProducts.length === 0 && <p className="crm-empty-inline">No catalogue styles match your search.</p>}

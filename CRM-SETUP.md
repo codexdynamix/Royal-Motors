@@ -29,3 +29,11 @@ New fitment enquiries are recorded in the private CRM data file before the
 success response is returned. The existing email notification addresses are
 retained. A storage failure returns an error instead of showing a false
 success confirmation.
+
+## Catalogue prices
+
+The initial USD and ZWG starting prices are clearly marked as sample
+placeholders. In the CRM, open **Catalogue** and choose **Edit details & price**
+to replace them. Uncheck the sample-price option only after the prices are
+confirmed. Current prices are displayed on the homepage and shop; size and
+fitment can affect the final price.

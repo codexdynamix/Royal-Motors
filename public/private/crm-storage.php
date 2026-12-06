@@ -15,6 +15,9 @@ function crm_default_products(): array
             'summary' => 'A classic deep-dish profile with a bright, mirror-polished edge.',
             'sizes' => $sizes,
             'active' => true,
+            'startingPriceUsd' => 180,
+            'startingPriceZwg' => 4680,
+            'priceIsSample' => true,
         ],
         [
             'id' => 'satin-bronze-concave',
@@ -26,6 +29,9 @@ function crm_default_products(): array
             'summary' => 'Warm bronze colour and a sculpted spoke design for a confident stance.',
             'sizes' => $sizes,
             'active' => true,
+            'startingPriceUsd' => 220,
+            'startingPriceZwg' => 5720,
+            'priceIsSample' => true,
         ],
         [
             'id' => 'silver-multi-spoke',
@@ -37,6 +43,9 @@ function crm_default_products(): array
             'summary' => 'An understated multi-spoke style that works across refined daily drivers.',
             'sizes' => $sizes,
             'active' => true,
+            'startingPriceUsd' => 195,
+            'startingPriceZwg' => 5070,
+            'priceIsSample' => true,
         ],
         [
             'id' => 'suv-road-presence',
@@ -48,6 +57,9 @@ function crm_default_products(): array
             'summary' => 'A strong, premium look for SUVs. Confirm offset and clearance before ordering.',
             'sizes' => $sizes,
             'active' => true,
+            'startingPriceUsd' => 280,
+            'startingPriceZwg' => 7280,
+            'priceIsSample' => true,
         ],
     ];
 }
@@ -64,6 +76,33 @@ function crm_storage_dir(): string
 function crm_default_state(): array
 {
     return ['leads' => [], 'products' => crm_default_products()];
+}
+
+function crm_add_missing_product_prices(array $state): array
+{
+    if (!is_array($state['products'] ?? null)) {
+        throw new RuntimeException('CRM catalogue data is unreadable. Contact the site administrator.');
+    }
+
+    $defaultsById = [];
+    foreach (crm_default_products() as $product) {
+        $defaultsById[$product['id']] = $product;
+    }
+
+    foreach ($state['products'] as $index => $product) {
+        if (!is_array($product)) {
+            throw new RuntimeException('CRM catalogue data is unreadable. Contact the site administrator.');
+        }
+        $defaults = $defaultsById[$product['id'] ?? ''] ?? [];
+        foreach (['startingPriceUsd', 'startingPriceZwg', 'priceIsSample'] as $field) {
+            if (!array_key_exists($field, $product)) {
+                $product[$field] = $defaults[$field] ?? ($field === 'priceIsSample' ? true : null);
+            }
+        }
+        $state['products'][$index] = $product;
+    }
+
+    return $state;
 }
 
 function crm_read_state(): array
@@ -87,7 +126,7 @@ function crm_read_state(): array
         if (!is_array($state) || !isset($state['leads'], $state['products'])) {
             throw new RuntimeException('CRM data is unreadable. Contact the site administrator.');
         }
-        return $state;
+        return crm_add_missing_product_prices($state);
     } finally {
         flock($handle, LOCK_UN);
         fclose($handle);
@@ -114,6 +153,7 @@ function crm_update_state(callable $update): array
         if (!is_array($state) || !isset($state['leads'], $state['products'])) {
             throw new RuntimeException('CRM data is unreadable. Contact the site administrator.');
         }
+        $state = crm_add_missing_product_prices($state);
 
         $next = $update($state);
         $encoded = json_encode($next, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
@@ -215,6 +255,19 @@ function crm_normalize_product(array $input, ?array $existing = null): array
     if ($active === null) {
         throw new InvalidArgumentException('Visibility setting is invalid.');
     }
+    $startingPriceUsd = crm_normalize_price($input['startingPriceUsd'] ?? $existing['startingPriceUsd'] ?? null, 'USD');
+    $startingPriceZwg = crm_normalize_price($input['startingPriceZwg'] ?? $existing['startingPriceZwg'] ?? null, 'ZWG');
+    if ($existing === null && ($startingPriceUsd === null || $startingPriceZwg === null)) {
+        throw new InvalidArgumentException('Enter a starting price in both USD and ZWG.');
+    }
+    $priceIsSample = filter_var(
+        $input['priceIsSample'] ?? $existing['priceIsSample'] ?? true,
+        FILTER_VALIDATE_BOOLEAN,
+        FILTER_NULL_ON_FAILURE,
+    );
+    if ($priceIsSample === null) {
+        throw new InvalidArgumentException('Sample-price setting is invalid.');
+    }
 
     return [
         'id' => $id,
@@ -226,7 +279,23 @@ function crm_normalize_product(array $input, ?array $existing = null): array
         'summary' => $summary,
         'sizes' => $sizes,
         'active' => $active,
+        'startingPriceUsd' => $startingPriceUsd,
+        'startingPriceZwg' => $startingPriceZwg,
+        'priceIsSample' => $priceIsSample,
     ];
+}
+
+function crm_normalize_price(mixed $value, string $currency): ?float
+{
+    if ($value === null || $value === '') return null;
+    if (!is_numeric($value)) {
+        throw new InvalidArgumentException($currency . ' starting price must be a positive number.');
+    }
+    $amount = (float)$value;
+    if (!is_finite($amount) || $amount <= 0 || $amount > 999999999) {
+        throw new InvalidArgumentException($currency . ' starting price must be between 0.01 and 999,999,999.');
+    }
+    return round($amount, 2);
 }
 
 function crm_auth_config(): ?array

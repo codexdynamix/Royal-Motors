@@ -21,7 +21,7 @@ import { Models } from "@/components/home/models";
 import { Process } from "@/components/home/process";
 import { Reviews } from "@/components/home/reviews";
 import { SiteCRM } from "@/site-crm";
-import { starterCatalogue, wheelSizes, type CatalogueProduct } from "@/shop-data";
+import { formatStartingPrices, starterCatalogue, wheelSizes, type CatalogueProduct } from "@/shop-data";
 import "./styles.css";
 import "./storefront.css";
 
@@ -157,6 +157,7 @@ function HomePage() {
         <span><Wrench size={17} /> Free fitment & balancing</span>
         <span><Truck size={17} /> Delivery across Zimbabwe</span>
       </div>
+      <FeaturedProducts />
       <Features />
       <Fitment />
       <Models />
@@ -185,6 +186,11 @@ function ProductCard({
         <p className="catalogue-card-category">{product.category} <span>·</span> {product.style}</p>
         <h2>{product.name}</h2>
         <p className="catalogue-card-summary">{product.summary}</p>
+        <div className="catalogue-card-price">
+          <span>{product.priceIsSample ? "Sample starting price" : "Starting price"}</span>
+          <strong>{formatStartingPrices(product) ?? "Ask for price"}</strong>
+          <small>Final price varies by size and fitment.</small>
+        </div>
         <div className="catalogue-card-meta">
           <span>{selectedSize ? `Asking about ${selectedSize}″` : "15″–21″ size options"}</span>
           <span>Exact fitment confirmed</span>
@@ -194,6 +200,56 @@ function ProductCard({
         </a>
       </div>
     </article>
+  );
+}
+
+function FeaturedProducts() {
+  const [products, setProducts] = useState(starterCatalogue);
+  const [catalogueNotice, setCatalogueNotice] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/crm.php?action=products")
+      .then(async (response) => {
+        if (!response.ok) throw new Error("The live catalogue is temporarily unavailable.");
+        const result = (await response.json()) as { success?: boolean; products?: CatalogueProduct[] };
+        if (!result.success || !Array.isArray(result.products)) {
+          throw new Error("The live catalogue returned an invalid response.");
+        }
+        if (active) setProducts(result.products.filter((item) => item.active));
+      })
+      .catch(() => {
+        if (active) setCatalogueNotice("Showing sample styles until the live catalogue is available.");
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const featuredProducts = products.filter((product) => product.active).slice(0, 4);
+  if (featuredProducts.length === 0) return null;
+
+  return (
+    <section className="home-products" aria-labelledby="home-products-title">
+      <div className="home-products-heading">
+        <div>
+          <p className="eyebrow">SHOP THE COLLECTION</p>
+          <h2 id="home-products-title">Find your next set.</h2>
+          <p>Browse wheel styles and see starting prices in USD and ZWG.</p>
+        </div>
+        <a className="catalogue-button" href="/shop">Browse all wheels <ArrowRight size={16} /></a>
+      </div>
+      {catalogueNotice && <p className="catalogue-notice" role="status">{catalogueNotice}</p>}
+      <div className="catalogue-grid home-products-grid">
+        {featuredProducts.map((product) => (
+          <ProductCard key={product.id} product={product} selectedSize="" />
+        ))}
+      </div>
+      <p className="home-products-disclaimer">
+        Prices marked as samples are temporary placeholders. Confirm current pricing, size and fitment with our team before ordering.
+      </p>
+    </section>
   );
 }
 
