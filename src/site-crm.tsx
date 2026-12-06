@@ -128,6 +128,7 @@ type CRMResponse = {
   configured?: boolean;
   authenticated?: boolean;
   csrf?: string;
+  resetToken?: string;
   user?: { email: string };
   leads?: EnquiryRecord[];
   products?: CatalogueProduct[];
@@ -306,7 +307,8 @@ export function SiteCRM() {
   const [resetCode, setResetCode] = useState("");
   const [resetPassword, setResetPassword] = useState("");
   const [confirmResetPassword, setConfirmResetPassword] = useState("");
-  const [resetCodeRequested, setResetCodeRequested] = useState(false);
+  const [resetStage, setResetStage] = useState<"request" | "verify" | "password">("request");
+  const [resetToken, setResetToken] = useState("");
   const [resetMessage, setResetMessage] = useState("");
   const [resetBusy, setResetBusy] = useState(false);
   const [loginBusy, setLoginBusy] = useState(false);
@@ -451,13 +453,16 @@ export function SiteCRM() {
     setResetBusy(true);
     setError("");
     setResetMessage("");
+    setResetMessage("");
     try {
       const result = await crmRequest("request-password-reset", {
         method: "POST",
         csrf,
         body: { email: resetEmail },
       });
-      setResetCodeRequested(true);
+      setResetStage("verify");
+      setResetCode("");
+      setResetToken("");
       setResetMessage(result.message ?? "If this address matches the CRM admin account, a recovery code will arrive shortly.");
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Could not request a recovery code.");
@@ -469,6 +474,30 @@ export function SiteCRM() {
   async function handleRequestPasswordReset(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     await requestPasswordResetCode();
+  }
+
+  async function handleVerifyPasswordResetCode(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setResetBusy(true);
+    setError("");
+    try {
+      const result = await crmRequest("verify-password-reset-code", {
+        method: "POST",
+        csrf,
+        body: { email: resetEmail, code: resetCode },
+      });
+      if (!result.resetToken) {
+        throw new Error("The recovery confirmation could not be completed. Request a new code and try again.");
+      }
+      setResetToken(result.resetToken);
+      setResetStage("password");
+      setResetCode("");
+      setResetMessage(result.message ?? "The recovery code is confirmed. Choose a new password.");
+    } catch (verificationError) {
+      setError(verificationError instanceof Error ? verificationError.message : "Could not confirm the recovery code.");
+    } finally {
+      setResetBusy(false);
+    }
   }
 
   async function handleResetPassword(event: FormEvent<HTMLFormElement>) {
@@ -483,13 +512,14 @@ export function SiteCRM() {
       const result = await crmRequest("reset-password", {
         method: "POST",
         csrf,
-        body: { email: resetEmail, code: resetCode, newPassword: resetPassword },
+        body: { email: resetEmail, resetToken, newPassword: resetPassword },
       });
       setCsrf(result.csrf ?? csrf);
       setPassword("");
       setEmail(resetEmail);
       setLoginMode("sign-in");
-      setResetCodeRequested(false);
+      setResetStage("request");
+      setResetToken("");
       setResetCode("");
       setResetPassword("");
       setConfirmResetPassword("");
@@ -948,7 +978,9 @@ export function SiteCRM() {
                   className="crm-text-button"
                   onClick={() => {
                     setResetEmail(email);
-                    setResetCodeRequested(false);
+                    setResetStage("request");
+                    setResetToken("");
+                    setResetCode("");
                     setResetMessage("");
                     setError("");
                     setLoginMode("forgot");
@@ -961,28 +993,44 @@ export function SiteCRM() {
             </>
           ) : (
             <section className="crm-recovery-panel">
-              <h2>Reset your password</h2>
-              <p>We’ll send a one-time recovery code to the admin email on file.</p>
-              {resetCodeRequested ? (
+              <h2>{resetStage === "request" ? "Reset your password" : resetStage === "verify" ? "Confirm recovery code" : "Choose a new password"}</h2>
+              <p>
+                {resetStage === "request"
+                  ? "We’ll send a one-time recovery code to the admin email on file."
+                  : resetStage === "verify"
+                    ? "Enter the six-digit code sent to your admin email to continue."
+                    : "Your recovery code is confirmed. Set a new password to finish."}
+              </p>
+              {resetStage === "password" ? (
                 <form className="crm-login-form" onSubmit={handleResetPassword}>
                   <label>
                     <span>Admin email</span>
-                    <input type="email" autoComplete="username" required value={resetEmail} onChange={(event) => setResetEmail(event.target.value)} />
+                    <input type="email" autoComplete="username" readOnly value={resetEmail} />
+                  </label>
+                  <label>
+                    <span>New password</span>
+                    <input type="password" autoComplete="new-password" minLength={8} maxLength={1024} required value={resetPassword} onChange={(event) => setResetPassword(event.target.value)} />
+                  </label>
+                  <label>
+                    <span>Confirm new password</span>
+                    <input type="password" autoComplete="new-password" minLength={8} maxLength={1024} required value={confirmResetPassword} onChange={(event) => setConfirmResetPassword(event.target.value)} />
+                  </label>
+                  <button type="submit" className="crm-primary-button" disabled={resetBusy || !csrf}>
+                    {resetBusy ? "Updating password…" : "Reset password"}
+                  </button>
+                </form>
+              ) : resetStage === "verify" ? (
+                <form className="crm-login-form" onSubmit={handleVerifyPasswordResetCode}>
+                  <label>
+                    <span>Admin email</span>
+                    <input type="email" autoComplete="username" readOnly value={resetEmail} />
                   </label>
                   <label>
                     <span>Six-digit email code</span>
                     <input inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required value={resetCode} onChange={(event) => setResetCode(event.target.value.replace(/\D/g, "").slice(0, 6))} />
                   </label>
-                  <label>
-                    <span>New password</span>
-                    <input type="password" autoComplete="new-password" minLength={12} maxLength={1024} required value={resetPassword} onChange={(event) => setResetPassword(event.target.value)} />
-                  </label>
-                  <label>
-                    <span>Confirm new password</span>
-                    <input type="password" autoComplete="new-password" minLength={12} maxLength={1024} required value={confirmResetPassword} onChange={(event) => setConfirmResetPassword(event.target.value)} />
-                  </label>
-                  <button type="submit" className="crm-primary-button" disabled={resetBusy || !csrf}>
-                    {resetBusy ? "Updating password…" : "Reset password"}
+                  <button type="submit" className="crm-primary-button" disabled={resetBusy || !csrf || resetCode.length !== 6}>
+                    {resetBusy ? "Confirming code…" : "Confirm recovery code"}
                   </button>
                 </form>
               ) : (
@@ -996,9 +1044,26 @@ export function SiteCRM() {
                   </button>
                 </form>
               )}
-              {resetCodeRequested && (
+              {resetStage === "verify" && (
                 <button type="button" className="crm-text-button" disabled={resetBusy} onClick={() => void requestPasswordResetCode()}>
                   Send another code
+                </button>
+              )}
+              {resetStage === "password" && (
+                <button
+                  type="button"
+                  className="crm-text-button"
+                  onClick={() => {
+                    setResetStage("request");
+                    setResetToken("");
+                    setResetCode("");
+                    setResetPassword("");
+                    setConfirmResetPassword("");
+                    setResetMessage("");
+                    setError("");
+                  }}
+                >
+                  Start over with a new code
                 </button>
               )}
               <button
@@ -1006,6 +1071,10 @@ export function SiteCRM() {
                 className="crm-text-button"
                 onClick={() => {
                   setLoginMode("sign-in");
+                  setResetToken("");
+                  setResetCode("");
+                  setResetPassword("");
+                  setConfirmResetPassword("");
                   setResetMessage("");
                   setError("");
                 }}
@@ -1188,7 +1257,7 @@ export function SiteCRM() {
               <article className="crm-settings-card">
                 <div className="crm-settings-card-heading">
                   <span><KeyRound size={17} /></span>
-                  <div><h2>Change password</h2><p>Use at least 12 characters. Other active sessions will be signed out.</p></div>
+                  <div><h2>Change password</h2><p>Use at least 8 characters. Other active sessions will be signed out.</p></div>
                 </div>
                 <form className="crm-settings-form" onSubmit={(event) => {
                   if (newPasswordDraft !== confirmPasswordDraft) {
@@ -1199,8 +1268,8 @@ export function SiteCRM() {
                   void updateCredentials(event, { currentPassword: passwordCurrentPassword, newPassword: newPasswordDraft }, "Password updated. Other CRM sessions have been signed out.");
                 }}>
                   <label><span>Current password</span><input type="password" autoComplete="current-password" required value={passwordCurrentPassword} onChange={(event) => setPasswordCurrentPassword(event.target.value)} /></label>
-                  <label><span>New password</span><input type="password" autoComplete="new-password" minLength={12} maxLength={1024} required value={newPasswordDraft} onChange={(event) => setNewPasswordDraft(event.target.value)} /></label>
-                  <label><span>Confirm new password</span><input type="password" autoComplete="new-password" minLength={12} maxLength={1024} required value={confirmPasswordDraft} onChange={(event) => setConfirmPasswordDraft(event.target.value)} /></label>
+                  <label><span>New password</span><input type="password" autoComplete="new-password" minLength={8} maxLength={1024} required value={newPasswordDraft} onChange={(event) => setNewPasswordDraft(event.target.value)} /></label>
+                  <label><span>Confirm new password</span><input type="password" autoComplete="new-password" minLength={8} maxLength={1024} required value={confirmPasswordDraft} onChange={(event) => setConfirmPasswordDraft(event.target.value)} /></label>
                   <button className="crm-primary-button" type="submit" disabled={credentialsBusy}>
                     {credentialsBusy ? "Saving…" : "Update password"}
                   </button>

@@ -33,9 +33,11 @@ seed secrets alone will not change the live account.
 
 The login page's **Forgot password?** flow sends a six-digit, one-time code to
 the current admin email. Codes expire after 10 minutes and are rate-limited.
-Hostinger's PHP `mail()` service must be able to send from the configured
-sender address. If codes do not arrive, check spam and the Hostinger email
-service configuration.
+The code is confirmed on its own step before the password form is shown. That
+confirmation expires after five minutes, and new passwords must be at least
+eight characters. Hostinger's PHP `mail()` service must be able to send from
+the configured sender address. If codes do not arrive, check spam and the
+Hostinger email service configuration.
 
 ## Customer enquiries
 

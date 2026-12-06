@@ -95,8 +95,8 @@ function crm_password_matches(mixed $password, array $config): bool
 
 function crm_validate_new_password(mixed $password): string
 {
-    if (!is_string($password) || strlen($password) < 12 || strlen($password) > 1024) {
-        throw new InvalidArgumentException('Use a new password with at least 12 characters.');
+    if (!is_string($password) || strlen($password) < 8 || strlen($password) > 1024) {
+        throw new InvalidArgumentException('Use a new password with at least 8 characters.');
     }
     return $password;
 }
@@ -132,6 +132,7 @@ function crm_request_password_reset(string $email, string $ip): never
             }
             if ((int)$record['sentCount'] < 5 && $now - (int)$record['lastSent'] >= 60) {
                 $code = (string)random_int(100000, 999999);
+                unset($record['verifiedTokenHash'], $record['verifiedExpiresAt']);
                 $record['codeHash'] = password_hash($code, PASSWORD_DEFAULT);
                 $record['expiresAt'] = $now + 600;
                 $record['attempts'] = 0;
@@ -174,12 +175,13 @@ function crm_request_password_reset(string $email, string $ip): never
     ]);
 }
 
-function crm_consume_password_reset_code(string $email, string $code, string $authVersion): bool
+function crm_verify_password_reset_code(string $email, string $code, string $authVersion): ?string
 {
     $emailKey = hash('sha256', strtolower(trim($email)));
     $now = time();
-    $valid = false;
-    crm_update_password_reset_state(static function (array $state) use ($emailKey, $code, $authVersion, $now, &$valid): array {
+    $resetToken = bin2hex(random_bytes(32));
+    $verified = false;
+    crm_update_password_reset_state(static function (array $state) use ($emailKey, $code, $authVersion, $now, $resetToken, &$verified): array {
         $state['emails'] = is_array($state['emails'] ?? null) ? $state['emails'] : [];
         $record = $state['emails'][$emailKey] ?? null;
         if (
@@ -187,15 +189,19 @@ function crm_consume_password_reset_code(string $email, string $code, string $au
             !is_string($record['codeHash'] ?? null) ||
             !is_string($record['authVersion'] ?? null) ||
             !hash_equals($authVersion, $record['authVersion']) ||
-            (int)($record['expiresAt'] ?? 0) < $now ||
+            (int)($record['expiresAt'] ?? 0) <= $now ||
             (int)($record['attempts'] ?? 0) >= 5
         ) {
             return $state;
         }
 
         if (password_verify($code, $record['codeHash'])) {
-            unset($state['emails'][$emailKey]);
-            $valid = true;
+            unset($record['codeHash'], $record['expiresAt'], $record['attempts']);
+            $record['verifiedTokenHash'] = hash('sha256', $resetToken);
+            $record['verifiedExpiresAt'] = $now + 300;
+            $record['authVersion'] = $authVersion;
+            $state['emails'][$emailKey] = $record;
+            $verified = true;
         } else {
             $record['attempts'] = (int)$record['attempts'] + 1;
             if ($record['attempts'] >= 5) {
@@ -203,6 +209,33 @@ function crm_consume_password_reset_code(string $email, string $code, string $au
             }
             $state['emails'][$emailKey] = $record;
         }
+        return $state;
+    });
+    return $verified ? $resetToken : null;
+}
+
+function crm_consume_password_reset_token(string $email, string $token, string $authVersion): bool
+{
+    $emailKey = hash('sha256', strtolower(trim($email)));
+    $tokenHash = hash('sha256', $token);
+    $now = time();
+    $valid = false;
+    crm_update_password_reset_state(static function (array $state) use ($emailKey, $tokenHash, $authVersion, $now, &$valid): array {
+        $state['emails'] = is_array($state['emails'] ?? null) ? $state['emails'] : [];
+        $record = $state['emails'][$emailKey] ?? null;
+        if (
+            !is_array($record) ||
+            !is_string($record['verifiedTokenHash'] ?? null) ||
+            !hash_equals($tokenHash, $record['verifiedTokenHash']) ||
+            !is_string($record['authVersion'] ?? null) ||
+            !hash_equals($authVersion, $record['authVersion']) ||
+            (int)($record['verifiedExpiresAt'] ?? 0) <= $now
+        ) {
+            return $state;
+        }
+        unset($record['verifiedTokenHash'], $record['verifiedExpiresAt'], $record['authVersion']);
+        $state['emails'][$emailKey] = $record;
+        $valid = true;
         return $state;
     });
     return $valid;
@@ -371,27 +404,51 @@ try {
         crm_request_password_reset(is_string($email) ? $email : '', (string)($_SERVER['REMOTE_ADDR'] ?? 'unknown'));
     }
 
-    if ($action === 'reset-password') {
+    if ($action === 'verify-password-reset-code') {
         $email = strtolower(trim(is_string($input['email'] ?? null) ? $input['email'] : ''));
         $code = $input['code'] ?? '';
-        $newPassword = crm_validate_new_password($input['newPassword'] ?? null);
         $config = crm_auth_config();
         if (
             $config === null ||
             !filter_var($email, FILTER_VALIDATE_EMAIL) ||
             !hash_equals(strtolower($config['adminEmail']), $email) ||
             !is_string($code) ||
-            !preg_match('/^\d{6}$/', $code) ||
-            !crm_consume_password_reset_code($email, $code, $config['authVersion'])
+            !preg_match('/^\d{6}$/', $code)
         ) {
             throw new InvalidArgumentException('The recovery code is invalid or expired. Request a new code and try again.');
+        }
+        $resetToken = crm_verify_password_reset_code($email, $code, $config['authVersion']);
+        if (!is_string($resetToken)) {
+            throw new InvalidArgumentException('The recovery code is invalid or expired. Request a new code and try again.');
+        }
+        crm_respond(200, [
+            'success' => true,
+            'resetToken' => $resetToken,
+            'message' => 'The recovery code is confirmed. Choose a new password.',
+        ]);
+    }
+
+    if ($action === 'reset-password') {
+        $email = strtolower(trim(is_string($input['email'] ?? null) ? $input['email'] : ''));
+        $resetToken = $input['resetToken'] ?? '';
+        $newPassword = crm_validate_new_password($input['newPassword'] ?? null);
+        $config = crm_auth_config();
+        if (
+            $config === null ||
+            !filter_var($email, FILTER_VALIDATE_EMAIL) ||
+            !hash_equals(strtolower($config['adminEmail']), $email) ||
+            !is_string($resetToken) ||
+            !preg_match('/^[a-f0-9]{64}$/', $resetToken) ||
+            !crm_consume_password_reset_token($email, $resetToken, $config['authVersion'])
+        ) {
+            throw new InvalidArgumentException('The recovery confirmation has expired. Request a new code and try again.');
         }
         $updated = crm_update_auth_config(static function (array $current) use ($email, $newPassword, $config): array {
             if (
                 !hash_equals(strtolower($current['adminEmail']), $email) ||
                 !hash_equals($current['authVersion'], $config['authVersion'])
             ) {
-                throw new InvalidArgumentException('The recovery code is invalid or expired. Request a new code and try again.');
+                throw new InvalidArgumentException('The recovery confirmation has expired. Request a new code and try again.');
             }
             $current['passwordSalt'] = bin2hex(random_bytes(16));
             $current['passwordHash'] = hash_pbkdf2('sha256', $newPassword, $current['passwordSalt'], $current['iterations'], 64, false);
