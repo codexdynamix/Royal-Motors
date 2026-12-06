@@ -10,6 +10,10 @@ export type CatalogueProduct = {
   active: boolean;
   stockStatus: ProductStockStatus;
   deliveryTime: string;
+  sku?: string;
+  quantityOnHand?: number | null;
+  supplier?: string;
+  reorderLevel?: number;
   startingPriceUsd?: number | null;
   startingPriceZwg?: number | null;
   priceIsSample?: boolean;
@@ -25,6 +29,22 @@ export type CatalogueFilters = {
   size: string;
   stock: CatalogueStockFilter;
   sort: CatalogueSortOrder;
+};
+
+export type CatalogueProductPage = {
+  currentPage: number;
+  pageCount: number;
+  firstItem: number;
+  lastItem: number;
+  products: CatalogueProduct[];
+};
+
+export type PaginatedItems<T> = {
+  currentPage: number;
+  pageCount: number;
+  firstItem: number;
+  lastItem: number;
+  items: T[];
 };
 
 export const wheelSizes = ["15", "16", "17", "18", "20", "21"] as const;
@@ -68,6 +88,35 @@ export function filterCatalogueProducts(
   }
 
   return filtered;
+}
+
+export function paginateCatalogueProducts(
+  products: CatalogueProduct[],
+  page: number,
+  pageSize: number,
+): CatalogueProductPage {
+  const { items, ...result } = paginateItems(products, page, pageSize);
+  return { ...result, products: items };
+}
+
+export function paginateItems<T>(items: T[], page: number, pageSize: number): PaginatedItems<T> {
+  if (!Number.isInteger(pageSize) || pageSize < 1) {
+    throw new RangeError("Catalogue page size must be a positive integer.");
+  }
+
+  const pageCount = Math.max(1, Math.ceil(items.length / pageSize));
+  const requestedPage = Number.isFinite(page) ? Math.floor(page) : 1;
+  const currentPage = Math.min(Math.max(1, requestedPage), pageCount);
+  const startIndex = (currentPage - 1) * pageSize;
+  const pageItems = items.slice(startIndex, startIndex + pageSize);
+
+  return {
+    currentPage,
+    pageCount,
+    firstItem: pageItems.length === 0 ? 0 : startIndex + 1,
+    lastItem: startIndex + pageItems.length,
+    items: pageItems,
+  };
 }
 
 export function formatStartingPrices(

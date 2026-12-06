@@ -1,20 +1,31 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { Fragment, useEffect, useMemo, useState, type FormEvent } from "react";
 import {
+  Activity,
   ArrowUpRight,
   Box,
   Check,
+  CalendarDays,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   CircleAlert,
   ClipboardList,
+  Download,
+  FileText,
+  History,
   LogOut,
   PackagePlus,
+  Receipt,
   RefreshCw,
   Search,
   ShieldCheck,
+  Truck,
   Users,
 } from "lucide-react";
 import {
   formatStartingPrices,
+  paginateItems,
+  paginateCatalogueProducts,
   productStockLabel,
   starterCatalogue,
   wheelSizes,
@@ -35,6 +46,78 @@ type EnquiryRecord = {
   tyreSizes: string;
   notes: string;
   status: LeadStatus;
+  assignedTo?: string;
+  followUpAt?: string | null;
+  internalNotes?: LeadInternalNote[];
+};
+
+type LeadInternalNote = {
+  id: string;
+  createdAt: string;
+  author: string;
+  body: string;
+};
+
+type SalePayment = {
+  id: string;
+  createdAt: string;
+  amount: number;
+  method: "cash" | "bank" | "mobile-money" | "other";
+  reference: string;
+  notes: string;
+};
+
+type SaleRecord = {
+  id: string;
+  type: "quote" | "order";
+  status: string;
+  createdAt: string;
+  updatedAt: string;
+  leadId: string | null;
+  customerName: string;
+  phone: string;
+  productId: string | null;
+  itemDescription: string;
+  quantity: number;
+  currency: "USD" | "ZWG";
+  total: number;
+  payments: SalePayment[];
+  deliveryStatus: "pending" | "preparing" | "ready" | "dispatched" | "delivered";
+  trackingReference: string;
+  deliveryNotes: string;
+  inventoryDeducted?: boolean;
+};
+
+type ActivityRecord = {
+  id: string;
+  createdAt: string;
+  action: string;
+  description: string;
+  recordId: string | null;
+};
+
+type SaleDraft = {
+  type: "quote" | "order";
+  leadId: string;
+  customerName: string;
+  phone: string;
+  productId: string;
+  itemDescription: string;
+  quantity: string;
+  currency: "USD" | "ZWG";
+  total: string;
+};
+
+type LeadWorkflowDraft = {
+  assignedTo: string;
+  followUpAt: string;
+};
+
+type PaymentDraft = {
+  amount: string;
+  method: SalePayment["method"];
+  reference: string;
+  notes: string;
 };
 
 type CRMResponse = {
@@ -45,12 +128,14 @@ type CRMResponse = {
   user?: { email: string };
   leads?: EnquiryRecord[];
   products?: CatalogueProduct[];
+  sales?: SaleRecord[];
+  activity?: ActivityRecord[];
+  exportedAt?: string;
   message?: string;
 };
 
 type ProductImageResponse = CRMResponse & { image?: string };
 
-const LEAD_STATUSES: LeadStatus[] = ["New", "Contacted", "Quoted", "Won", "Closed"];
 const WHEEL_IMAGES = [
   { value: "/media/slide-1.jpg", label: "Brushed silver deep dish" },
   { value: "/media/slide-2.jpg", label: "Satin bronze Y-spoke" },
@@ -58,6 +143,86 @@ const WHEEL_IMAGES = [
   { value: "/media/stance.jpg", label: "Luxury SUV fitment" },
 ];
 const DEFAULT_PRODUCT_SIZES: string[] = [...wheelSizes];
+const PRODUCT_PAGE_SIZE = 10;
+const CRM_PAGE_SIZE = 10;
+const LEAD_STATUSES: LeadStatus[] = ["New", "Contacted", "Quoted", "Won", "Closed"];
+const QUOTE_STATUSES = ["draft", "sent", "accepted", "declined"];
+const ORDER_STATUSES = ["open", "confirmed", "cancelled"];
+
+function formatCurrency(value: number, currency: "USD" | "ZWG") {
+  const amount = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 }).format(value);
+  return currency === "USD" ? `US$${amount}` : `ZWG ${amount}`;
+}
+
+function toLocalDateTimeInput(value?: string | null) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
+
+function csvCell(value: unknown) {
+  const rawText = value == null ? "" : String(value);
+  const text = /^\s*[=+\-@]/.test(rawText) ? `'${rawText}` : rawText;
+  return `"${text.replace(/"/g, '""')}"`;
+}
+
+function downloadCsv(filename: string, headers: string[], rows: unknown[][]) {
+  const content = [headers, ...rows].map((row) => row.map(csvCell).join(",")).join("\r\n");
+  const url = URL.createObjectURL(new Blob([`\uFEFF${content}`], { type: "text/csv;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function Pagination({
+  ariaLabel,
+  noun,
+  currentPage,
+  pageCount,
+  firstItem,
+  lastItem,
+  total,
+  onPageChange,
+}: {
+  ariaLabel: string;
+  noun: string;
+  currentPage: number;
+  pageCount: number;
+  firstItem: number;
+  lastItem: number;
+  total: number;
+  onPageChange: (page: number) => void;
+}) {
+  return (
+    <nav className="crm-pagination" aria-label={ariaLabel}>
+      <span aria-live="polite">Showing {firstItem}–{lastItem} of {total} {noun}</span>
+      <div className="crm-pagination-controls">
+        <button
+          className="crm-pagination-button"
+          type="button"
+          aria-label={`Previous ${noun} page`}
+          disabled={currentPage === 1}
+          onClick={() => onPageChange(currentPage - 1)}
+        >
+          <ChevronLeft size={15} /> Previous
+        </button>
+        <span>Page {currentPage} of {pageCount}</span>
+        <button
+          className="crm-pagination-button"
+          type="button"
+          aria-label={`Next ${noun} page`}
+          disabled={currentPage === pageCount}
+          onClick={() => onPageChange(currentPage + 1)}
+        >
+          Next <ChevronRight size={15} />
+        </button>
+      </div>
+    </nav>
+  );
+}
 
 async function crmRequest(
   action: string,
@@ -127,10 +292,51 @@ export function SiteCRM() {
   const [password, setPassword] = useState("");
   const [loginBusy, setLoginBusy] = useState(false);
   const [error, setError] = useState("");
-  const [tab, setTab] = useState<"enquiries" | "catalogue">("enquiries");
+  const [tab, setTab] = useState<"enquiries" | "catalogue" | "sales" | "activity">("enquiries");
   const [leads, setLeads] = useState<EnquiryRecord[]>([]);
   const [products, setProducts] = useState<CatalogueProduct[]>(starterCatalogue);
+  const [sales, setSales] = useState<SaleRecord[]>([]);
+  const [activity, setActivity] = useState<ActivityRecord[]>([]);
   const [search, setSearch] = useState("");
+  const [productPageNumber, setProductPageNumber] = useState(1);
+  const [leadPageNumber, setLeadPageNumber] = useState(1);
+  const [salesPageNumber, setSalesPageNumber] = useState(1);
+  const [activityPageNumber, setActivityPageNumber] = useState(1);
+  const [leadStatusFilter, setLeadStatusFilter] = useState<LeadStatus | "all">("all");
+  const [leadDateFilter, setLeadDateFilter] = useState<"all" | "7" | "30" | "90">("all");
+  const [productCategoryFilter, setProductCategoryFilter] = useState("all");
+  const [productStockFilter, setProductStockFilter] = useState<"all" | "low-stock" | CatalogueProduct["stockStatus"]>("all");
+  const [salesTypeFilter, setSalesTypeFilter] = useState<"all" | "quote" | "order">("all");
+  const [salesStatusFilter, setSalesStatusFilter] = useState("all");
+  const [expandedLeadId, setExpandedLeadId] = useState("");
+  const [leadWorkflowDraft, setLeadWorkflowDraft] = useState<LeadWorkflowDraft>({ assignedTo: "", followUpAt: "" });
+  const [leadNoteDraft, setLeadNoteDraft] = useState("");
+  const [saleFormOpen, setSaleFormOpen] = useState(false);
+  const [saleBusy, setSaleBusy] = useState(false);
+  const [saleDraft, setSaleDraft] = useState<SaleDraft>({
+    type: "quote",
+    leadId: "",
+    customerName: "",
+    phone: "",
+    productId: "",
+    itemDescription: "",
+    quantity: "4",
+    currency: "USD",
+    total: "",
+  });
+  const [expandedSaleId, setExpandedSaleId] = useState("");
+  const [printSaleId, setPrintSaleId] = useState("");
+  const [paymentDraft, setPaymentDraft] = useState<PaymentDraft>({
+    amount: "",
+    method: "cash",
+    reference: "",
+    notes: "",
+  });
+  const [saleDeliveryDraft, setSaleDeliveryDraft] = useState({
+    deliveryStatus: "pending" as SaleRecord["deliveryStatus"],
+    trackingReference: "",
+    deliveryNotes: "",
+  });
   const [savingId, setSavingId] = useState("");
   const [productFormOpen, setProductFormOpen] = useState(false);
   const [productBusy, setProductBusy] = useState(false);
@@ -149,6 +355,10 @@ export function SiteCRM() {
     priceIsSample: true,
     stockStatus: "check-availability" as CatalogueProduct["stockStatus"],
     deliveryTime: "Confirm with team",
+    sku: "",
+    quantityOnHand: "",
+    supplier: "",
+    reorderLevel: "0",
     sizes: [...DEFAULT_PRODUCT_SIZES],
   });
 
@@ -166,6 +376,8 @@ export function SiteCRM() {
     const data = await crmRequest("data");
     setLeads(data.leads ?? []);
     setProducts(data.products ?? starterCatalogue);
+    setSales(data.sales ?? []);
+    setActivity(data.activity ?? []);
   }
 
   useEffect(() => {
@@ -238,16 +450,151 @@ export function SiteCRM() {
     setSavingId(lead.id);
     setError("");
     try {
-      await crmRequest("update-lead", {
+      const result = await crmRequest("update-lead", {
         method: "POST",
         csrf,
         body: { id: lead.id, status },
       });
       setLeads((current) => current.map((item) => item.id === lead.id ? { ...item, status } : item));
+      setActivity(result.activity ?? activity);
     } catch (updateError) {
       setError(updateError instanceof Error ? updateError.message : "Could not update enquiry.");
     } finally {
       setSavingId("");
+    }
+  }
+
+  async function saveLeadWorkflow(lead: EnquiryRecord) {
+    setSavingId(lead.id);
+    setError("");
+    try {
+      const result = await crmRequest("update-lead", {
+        method: "POST",
+        csrf,
+        body: {
+          id: lead.id,
+          assignedTo: leadWorkflowDraft.assignedTo,
+          followUpAt: leadWorkflowDraft.followUpAt
+            ? new Date(leadWorkflowDraft.followUpAt).toISOString()
+            : null,
+        },
+      });
+      setLeads(result.leads ?? leads);
+      setActivity(result.activity ?? activity);
+    } catch (updateError) {
+      setError(updateError instanceof Error ? updateError.message : "Could not save enquiry follow-up.");
+    } finally {
+      setSavingId("");
+    }
+  }
+
+  async function addLeadNote(lead: EnquiryRecord) {
+    const body = leadNoteDraft.trim();
+    if (!body) return;
+    setSavingId(lead.id);
+    setError("");
+    try {
+      const result = await crmRequest("add-lead-note", {
+        method: "POST",
+        csrf,
+        body: { id: lead.id, body },
+      });
+      setLeads(result.leads ?? leads);
+      setActivity(result.activity ?? activity);
+      setLeadNoteDraft("");
+    } catch (noteError) {
+      setError(noteError instanceof Error ? noteError.message : "Could not save the internal note.");
+    } finally {
+      setSavingId("");
+    }
+  }
+
+  async function createSale(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSaleBusy(true);
+    setError("");
+    try {
+      const result = await crmRequest("create-sale", {
+        method: "POST",
+        csrf,
+        body: {
+          ...saleDraft,
+          quantity: Number(saleDraft.quantity),
+          total: Number(saleDraft.total),
+        },
+      });
+      setSales(result.sales ?? sales);
+      setActivity(result.activity ?? activity);
+      setProducts(result.products ?? products);
+      setSaleFormOpen(false);
+      setSaleDraft({
+        type: "quote",
+        leadId: "",
+        customerName: "",
+        phone: "",
+        productId: "",
+        itemDescription: "",
+        quantity: "4",
+        currency: "USD",
+        total: "",
+      });
+    } catch (saleError) {
+      setError(saleError instanceof Error ? saleError.message : "Could not create the quote or order.");
+    } finally {
+      setSaleBusy(false);
+    }
+  }
+
+  async function updateSale(sale: SaleRecord, body: Record<string, unknown>) {
+    setSavingId(sale.id);
+    setError("");
+    try {
+      const result = await crmRequest("update-sale", {
+        method: "POST",
+        csrf,
+        body: { id: sale.id, ...body },
+      });
+      setSales(result.sales ?? sales);
+      setProducts(result.products ?? products);
+      setActivity(result.activity ?? activity);
+    } catch (saleError) {
+      setError(saleError instanceof Error ? saleError.message : "Could not update this sales record.");
+    } finally {
+      setSavingId("");
+    }
+  }
+
+  async function recordSalePayment(sale: SaleRecord) {
+    setSavingId(sale.id);
+    setError("");
+    try {
+      const result = await crmRequest("record-payment", {
+        method: "POST",
+        csrf,
+        body: { id: sale.id, ...paymentDraft, amount: Number(paymentDraft.amount) },
+      });
+      setSales(result.sales ?? sales);
+      setActivity(result.activity ?? activity);
+      setPaymentDraft({ amount: "", method: "cash", reference: "", notes: "" });
+    } catch (paymentError) {
+      setError(paymentError instanceof Error ? paymentError.message : "Could not record this payment.");
+    } finally {
+      setSavingId("");
+    }
+  }
+
+  async function downloadBackup() {
+    setError("");
+    try {
+      const result = await crmRequest("export");
+      const url = URL.createObjectURL(new Blob([JSON.stringify(result, null, 2)], { type: "application/json" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `royal-motors-crm-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (backupError) {
+      setError(backupError instanceof Error ? backupError.message : "Could not export a CRM backup.");
     }
   }
 
@@ -264,6 +611,10 @@ export function SiteCRM() {
       priceIsSample: true,
       stockStatus: "check-availability",
       deliveryTime: "Confirm with team",
+      sku: "",
+      quantityOnHand: "",
+      supplier: "",
+      reorderLevel: "0",
       sizes: [...DEFAULT_PRODUCT_SIZES],
     });
     setProductImageFile(null);
@@ -283,6 +634,10 @@ export function SiteCRM() {
       priceIsSample: product.priceIsSample ?? false,
       stockStatus: product.stockStatus ?? "check-availability",
       deliveryTime: product.deliveryTime ?? "Confirm with team",
+      sku: product.sku ?? "",
+      quantityOnHand: product.quantityOnHand?.toString() ?? "",
+      supplier: product.supplier ?? "",
+      reorderLevel: String(product.reorderLevel ?? 0),
       sizes: [...product.sizes],
     });
     setProductImageFile(null);
@@ -309,11 +664,21 @@ export function SiteCRM() {
           image,
           startingPriceUsd: Number(productDraft.startingPriceUsd),
           startingPriceZwg: Number(productDraft.startingPriceZwg),
+          quantityOnHand: productDraft.quantityOnHand === "" ? null : Number(productDraft.quantityOnHand),
+          reorderLevel: Number(productDraft.reorderLevel),
           sizes: productDraft.sizes,
           active: currentProduct?.active ?? true,
         },
       });
-      setProducts(result.products ?? products);
+      const nextProducts = result.products ?? products;
+      setProducts(nextProducts);
+      setActivity(result.activity ?? activity);
+      if (!editingProductId) {
+        setSearch("");
+        setProductCategoryFilter("all");
+        setProductPageNumber(Math.ceil(nextProducts.length / PRODUCT_PAGE_SIZE));
+        setLeadPageNumber(1);
+      }
       resetProductDraft();
       setProductFormOpen(false);
     } catch (saveError) {
@@ -333,6 +698,7 @@ export function SiteCRM() {
         body: { ...product, active: !product.active },
       });
       setProducts(result.products ?? products);
+      setActivity(result.activity ?? activity);
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : "Could not update catalogue visibility.");
     } finally {
@@ -342,23 +708,80 @@ export function SiteCRM() {
 
   const query = search.trim().toLowerCase();
   const filteredLeads = useMemo(
-    () => leads.filter((lead) =>
-      `${lead.name} ${lead.phone} ${lead.make} ${lead.yearModel} ${lead.inches} ${lead.status}`
+    () => leads.filter((lead) => {
+      const matchesSearch = `${lead.name} ${lead.phone} ${lead.make} ${lead.yearModel} ${lead.inches} ${lead.status} ${lead.assignedTo ?? ""}`
         .toLowerCase()
-        .includes(query),
-    ),
-    [leads, query],
+        .includes(query);
+      const matchesStatus = leadStatusFilter === "all" || lead.status === leadStatusFilter;
+      const dateAge = Date.now() - new Date(lead.createdAt).getTime();
+      const matchesDate = leadDateFilter === "all" || (Number.isFinite(dateAge) && dateAge <= Number(leadDateFilter) * 86400000);
+      return matchesSearch && matchesStatus && matchesDate;
+    }),
+    [leads, query, leadStatusFilter, leadDateFilter],
+  );
+  const leadPage = useMemo(
+    () => paginateItems(filteredLeads, leadPageNumber, CRM_PAGE_SIZE),
+    [filteredLeads, leadPageNumber],
+  );
+  const productCategories = useMemo(
+    () => Array.from(new Set(products.map((product) => product.category.trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b)),
+    [products],
   );
   const filteredProducts = useMemo(
-    () => products.filter((product) =>
-      `${product.name} ${product.style} ${product.category}`.toLowerCase().includes(query),
-    ),
-    [products, query],
+    () => products.filter((product) => {
+      const matchesSearch = `${product.name} ${product.style} ${product.category} ${product.sku ?? ""} ${product.supplier ?? ""}`.toLowerCase().includes(query);
+      const matchesCategory = productCategoryFilter === "all" || product.category === productCategoryFilter;
+      const matchesStock = productStockFilter === "all"
+        || (productStockFilter === "low-stock"
+          ? product.quantityOnHand !== null && product.quantityOnHand !== undefined && product.quantityOnHand <= (product.reorderLevel ?? 0)
+          : (product.stockStatus ?? "check-availability") === productStockFilter);
+      return matchesSearch && matchesCategory && matchesStock;
+    }),
+    [products, query, productCategoryFilter, productStockFilter],
   );
+  const productPage = useMemo(
+    () => paginateCatalogueProducts(filteredProducts, productPageNumber, PRODUCT_PAGE_SIZE),
+    [filteredProducts, productPageNumber],
+  );
+  const filteredSales = useMemo(
+    () => sales.filter((sale) =>
+      (salesTypeFilter === "all" || sale.type === salesTypeFilter)
+        && (salesStatusFilter === "all" || sale.status === salesStatusFilter)
+        && `${sale.customerName} ${sale.phone} ${sale.itemDescription} ${sale.status}`.toLowerCase().includes(query),
+    ),
+    [sales, salesTypeFilter, salesStatusFilter, query],
+  );
+  const salesPage = useMemo(
+    () => paginateItems(filteredSales, salesPageNumber, CRM_PAGE_SIZE),
+    [filteredSales, salesPageNumber],
+  );
+  const filteredActivity = useMemo(
+    () => activity.filter((item) => `${item.action} ${item.description}`.toLowerCase().includes(query)),
+    [activity, query],
+  );
+  const activityPage = useMemo(
+    () => paginateItems(filteredActivity, activityPageNumber, CRM_PAGE_SIZE),
+    [filteredActivity, activityPageNumber],
+  );
+  const printSale = sales.find((sale) => sale.id === printSaleId && sale.type === "quote");
 
   const newEnquiries = leads.filter((lead) => lead.status === "New").length;
   const workingLeads = leads.filter((lead) => lead.status === "Contacted" || lead.status === "Quoted").length;
   const wonEnquiries = leads.filter((lead) => lead.status === "Won").length;
+  const totalPaidUsd = sales.filter((sale) => sale.currency === "USD").reduce((sum, sale) => sum + sale.payments.reduce((paid, payment) => paid + payment.amount, 0), 0);
+  const totalPaidZwg = sales.filter((sale) => sale.currency === "ZWG").reduce((sum, sale) => sum + sale.payments.reduce((paid, payment) => paid + payment.amount, 0), 0);
+  const openQuotes = sales.filter((sale) => sale.type === "quote" && ["draft", "sent", "accepted"].includes(sale.status)).length;
+  const activeOrders = sales.filter((sale) => sale.type === "order" && sale.status !== "cancelled" && sale.deliveryStatus !== "delivered").length;
+  const lowStockProducts = products.filter((product) =>
+    product.quantityOnHand !== null
+      && product.quantityOnHand !== undefined
+      && product.quantityOnHand <= (product.reorderLevel ?? 0),
+  ).length;
+  const dueFollowUps = leads.filter((lead) =>
+    Boolean(lead.followUpAt) &&
+    new Date(lead.followUpAt as string).getTime() <= Date.now() &&
+    !["Won", "Closed"].includes(lead.status),
+  ).length;
 
   if (booting) {
     return <main className="crm-login-wrap"><div className="crm-loading"><RefreshCw size={19} /> Preparing your private workspace…</div></main>;
@@ -437,6 +860,12 @@ export function SiteCRM() {
           <button type="button" className={tab === "catalogue" ? "is-current" : ""} onClick={() => setTab("catalogue")}>
             <Box size={17} /> Wheel catalogue <span>{products.filter((item) => item.active).length}</span>
           </button>
+          <button type="button" className={tab === "sales" ? "is-current" : ""} onClick={() => setTab("sales")}>
+            <Receipt size={17} /> Quotes & orders <span>{sales.length}</span>
+          </button>
+          <button type="button" className={tab === "activity" ? "is-current" : ""} onClick={() => setTab("activity")}>
+            <History size={17} /> Activity & reports
+          </button>
           <div className="crm-rail-bottom">
             <a href="/" className="crm-back-to-site">View public website <ArrowUpRight size={15} /></a>
           </div>
@@ -446,105 +875,285 @@ export function SiteCRM() {
           {error && <div className="crm-inline-error" role="alert"><CircleAlert size={17} />{error}</div>}
           <div className="crm-page-heading">
             <div>
-              <p className="crm-overline">{tab === "enquiries" ? "CUSTOMER RELATIONSHIPS" : "PUBLIC STORE CONTENT"}</p>
-              <h1>{tab === "enquiries" ? "Fitment enquiries" : "Wheel catalogue"}</h1>
-              <p>{tab === "enquiries" ? "Keep every customer request moving, from first contact to a confirmed fit." : "Manage product photos, categories, prices, sizes, stock status, and delivery estimates."}</p>
+              <p className="crm-overline">
+                {tab === "enquiries" ? "CUSTOMER RELATIONSHIPS" : tab === "catalogue" ? "PUBLIC STORE CONTENT" : tab === "sales" ? "SALES OPERATIONS" : "OPERATIONS OVERVIEW"}
+              </p>
+              <h1>{tab === "enquiries" ? "Fitment enquiries" : tab === "catalogue" ? "Wheel catalogue" : tab === "sales" ? "Quotes & orders" : "Activity & reports"}</h1>
+              <p>
+                {tab === "enquiries"
+                  ? "Track customer requests, ownership, private notes, and follow-up dates."
+                  : tab === "catalogue"
+                    ? "Manage product photos, categories, prices, sizes, stock, and suppliers."
+                    : tab === "sales"
+                      ? "Create quotes, turn accepted quotes into orders, and track manual payments and delivery."
+                      : "Review CRM changes and download protected exports and backups."}
+              </p>
             </div>
             <button className="crm-refresh-button" type="button" onClick={refreshData}><RefreshCw size={15} /> Refresh</button>
           </div>
 
-          <div className="crm-kpi-grid">
-            <article><span>ALL ENQUIRIES</span><strong>{leads.length}</strong><small><Users size={14} /> Customer requests received</small></article>
-            <article><span>NEW</span><strong>{newEnquiries}</strong><small><ClipboardList size={14} /> Awaiting first response</small></article>
-            <article><span>IN PROGRESS</span><strong>{workingLeads}</strong><small><RefreshCw size={14} /> Contacted or quoted</small></article>
-            <article><span>WON</span><strong>{wonEnquiries}</strong><small><Check size={14} /> Completed enquiries</small></article>
-          </div>
+          {tab === "sales" ? (
+            <div className="crm-kpi-grid crm-sales-kpi-grid">
+              <article><span>OPEN QUOTES</span><strong>{openQuotes}</strong><small><FileText size={14} /> Draft, sent, or accepted</small></article>
+              <article><span>ACTIVE ORDERS</span><strong>{activeOrders}</strong><small><Truck size={14} /> Not yet delivered</small></article>
+              <article><span>PAYMENTS RECORDED</span><strong>{formatCurrency(totalPaidUsd, "USD")} / {formatCurrency(totalPaidZwg, "ZWG")}</strong><small><Check size={14} /> Recorded by currency</small></article>
+              <article><span>LOW STOCK</span><strong>{lowStockProducts}</strong><small><Box size={14} /> At or below reorder level</small></article>
+            </div>
+          ) : (
+            <div className="crm-kpi-grid">
+              <article><span>ALL ENQUIRIES</span><strong>{leads.length}</strong><small><Users size={14} /> Customer requests received</small></article>
+              <article><span>NEW</span><strong>{newEnquiries}</strong><small><ClipboardList size={14} /> Awaiting first response</small></article>
+              <article><span>IN PROGRESS</span><strong>{workingLeads}</strong><small><RefreshCw size={14} /> Contacted or quoted</small></article>
+              <article><span>WON</span><strong>{wonEnquiries}</strong><small><Check size={14} /> Completed enquiries</small></article>
+            </div>
+          )}
+
+          {tab === "enquiries" && dueFollowUps > 0 && (
+            <div className="crm-follow-up-alert" role="status">
+              <CalendarDays size={16} />
+              <span><strong>{dueFollowUps} follow-up {dueFollowUps === 1 ? "reminder is" : "reminders are"} due.</strong> Review the enquiry list and contact customers.</span>
+            </div>
+          )}
 
           <div className="crm-section-toolbar">
             <div className="crm-tab-switch" role="tablist" aria-label="CRM workspace">
               <button type="button" role="tab" aria-selected={tab === "enquiries"} onClick={() => setTab("enquiries")}>Enquiries</button>
               <button type="button" role="tab" aria-selected={tab === "catalogue"} onClick={() => setTab("catalogue")}>Catalogue</button>
+              <button type="button" role="tab" aria-selected={tab === "sales"} onClick={() => setTab("sales")}>Sales</button>
+              <button type="button" role="tab" aria-selected={tab === "activity"} onClick={() => setTab("activity")}>Activity</button>
             </div>
             <label className="crm-search">
               <Search size={16} />
-              <input aria-label="Search CRM records" value={search} onChange={(event) => setSearch(event.target.value)} placeholder={tab === "enquiries" ? "Search customers or vehicles" : "Search wheel styles"} />
+              <input
+                aria-label="Search CRM records"
+                value={search}
+                onChange={(event) => {
+                  setSearch(event.target.value);
+                  setProductPageNumber(1);
+                  setLeadPageNumber(1);
+                  setSalesPageNumber(1);
+                  setActivityPageNumber(1);
+                }}
+                placeholder={
+                  tab === "enquiries" ? "Search customers or vehicles"
+                    : tab === "catalogue" ? "Search products, SKUs, or suppliers"
+                      : tab === "sales" ? "Search customers or items"
+                        : "Search activity"
+                }
+              />
             </label>
+            {tab === "catalogue" && (
+              <>
+                <label className="crm-filter-select-wrap">
+                  <span>Category</span>
+                  <select className="crm-filter-select" value={productCategoryFilter} onChange={(event) => { setProductCategoryFilter(event.target.value); setProductPageNumber(1); }}>
+                    <option value="all">All categories</option>
+                    {productCategories.map((category) => <option key={category} value={category}>{category}</option>)}
+                  </select>
+                </label>
+                <label className="crm-filter-select-wrap">
+                  <span>Stock</span>
+                  <select className="crm-filter-select" value={productStockFilter} onChange={(event) => { setProductStockFilter(event.target.value as typeof productStockFilter); setProductPageNumber(1); }}>
+                    <option value="all">All stock</option>
+                    <option value="low-stock">At reorder point</option>
+                    <option value="in-stock">In stock</option>
+                    <option value="out-of-stock">Out of stock</option>
+                    <option value="check-availability">Check availability</option>
+                  </select>
+                </label>
+              </>
+            )}
+            {tab === "sales" && (
+              <>
+                <label className="crm-filter-select-wrap">
+                  <span>Record type</span>
+                  <select className="crm-filter-select" value={salesTypeFilter} onChange={(event) => { setSalesTypeFilter(event.target.value as typeof salesTypeFilter); setSalesStatusFilter("all"); setSalesPageNumber(1); }}>
+                    <option value="all">Quotes and orders</option>
+                    <option value="quote">Quotes</option>
+                    <option value="order">Orders</option>
+                  </select>
+                </label>
+                <label className="crm-filter-select-wrap">
+                  <span>Status</span>
+                  <select className="crm-filter-select" value={salesStatusFilter} onChange={(event) => { setSalesStatusFilter(event.target.value); setSalesPageNumber(1); }}>
+                    <option value="all">All statuses</option>
+                    {(salesTypeFilter === "order" ? ORDER_STATUSES : salesTypeFilter === "quote" ? QUOTE_STATUSES : [...QUOTE_STATUSES, ...ORDER_STATUSES]).map((status) => <option key={status} value={status}>{status[0]!.toUpperCase() + status.slice(1)}</option>)}
+                  </select>
+                </label>
+              </>
+            )}
           </div>
 
           {tab === "enquiries" ? (
             <section className="crm-table-card" aria-label="Customer enquiries">
               <div className="crm-table-heading">
                 <div><h2>Customer requests</h2><p>{filteredLeads.length} {filteredLeads.length === 1 ? "enquiry" : "enquiries"}</p></div>
-                <span className="crm-private-badge"><ShieldCheck size={14} /> Private customer data</span>
+                <div className="crm-table-actions">
+                  <label className="crm-filter-select-wrap">
+                    <span>Status</span>
+                    <select className="crm-filter-select" value={leadStatusFilter} onChange={(event) => { setLeadStatusFilter(event.target.value as typeof leadStatusFilter); setLeadPageNumber(1); }}>
+                      <option value="all">All statuses</option>
+                      {LEAD_STATUSES.map((status) => <option key={status} value={status}>{status}</option>)}
+                    </select>
+                  </label>
+                  <label className="crm-filter-select-wrap">
+                    <span>Received</span>
+                    <select className="crm-filter-select" value={leadDateFilter} onChange={(event) => { setLeadDateFilter(event.target.value as typeof leadDateFilter); setLeadPageNumber(1); }}>
+                      <option value="all">Any time</option>
+                      <option value="7">Last 7 days</option>
+                      <option value="30">Last 30 days</option>
+                      <option value="90">Last 90 days</option>
+                    </select>
+                  </label>
+                  <button
+                    className="crm-visibility-button"
+                    type="button"
+                    onClick={() => downloadCsv("royal-motors-enquiries.csv", ["Name", "Phone", "Vehicle", "Wheel request", "Received", "Status", "Assigned to", "Follow-up", "Customer notes"], filteredLeads.map((lead) => [lead.name, lead.phone, `${lead.make} ${lead.yearModel}`, `${lead.inches} ${lead.holes}`, lead.createdAt, lead.status, lead.assignedTo ?? "", lead.followUpAt ?? "", lead.notes]))}
+                  >
+                    <Download size={14} /> Export CSV
+                  </button>
+                </div>
               </div>
               {filteredLeads.length === 0 ? (
                 <div className="crm-empty">
                   <ClipboardList size={24} />
-                  <h3>{leads.length ? "No enquiries match your search" : "Your enquiry inbox is ready"}</h3>
-                  <p>{leads.length ? "Try another customer name, vehicle, or phone number." : "New requests from the website will appear here with the vehicle and wheel details."}</p>
+                  <h3>{leads.length ? "No enquiries match these filters" : "Your enquiry inbox is ready"}</h3>
+                  <p>{leads.length ? "Adjust the search, status, or received-date filters." : "New requests from the website will appear here with vehicle and wheel details."}</p>
                 </div>
               ) : (
                 <>
                   <div className="crm-table-scroll">
                     <table className="crm-data-table">
-                      <thead><tr><th>Customer</th><th>Vehicle</th><th>Wheel request</th><th>Received</th><th>Status</th></tr></thead>
+                      <thead><tr><th>Customer</th><th>Vehicle</th><th>Wheel request</th><th>Received</th><th>Status</th><th>Follow-up</th><th>Manage</th></tr></thead>
                       <tbody>
-                        {filteredLeads.map((lead) => (
-                          <tr key={lead.id}>
-                            <td>
-                              <strong>{lead.name}</strong>
-                              <a href={`tel:${lead.phone.replace(/[^\d+]/g, "")}`}>{lead.phone}</a>
-                            </td>
-                            <td><strong>{lead.yearModel || "Model not specified"}</strong><span>{lead.make || "Make not specified"}</span></td>
-                            <td><strong>{lead.inches || "Size not specified"} · {lead.holes || "Hole count not specified"}</strong><span>{lead.tyreSizes || lead.notes || "No extra notes"}</span></td>
-                            <td>{formatLeadDate(lead.createdAt)}</td>
-                            <td>
-                              <label className={`crm-status-select status-${lead.status.toLowerCase()}`}>
-                                <select
-                                  aria-label={`Status for ${lead.name}`}
-                                  value={lead.status}
-                                  disabled={savingId === lead.id}
-                                  onChange={(event) => updateLeadStatus(lead, event.target.value as LeadStatus)}
+                        {leadPage.items.map((lead) => (
+                          <Fragment key={lead.id}>
+                            <tr>
+                              <td>
+                                <strong>{lead.name}</strong>
+                                <a href={`tel:${lead.phone.replace(/[^\d+]/g, "")}`}>{lead.phone}</a>
+                              </td>
+                              <td><strong>{lead.yearModel || "Model not specified"}</strong><span>{lead.make || "Make not specified"}</span></td>
+                              <td><strong>{lead.inches || "Size not specified"} · {lead.holes || "Hole count not specified"}</strong><span>{lead.tyreSizes || lead.notes || "No extra notes"}</span></td>
+                              <td>{formatLeadDate(lead.createdAt)}</td>
+                              <td>
+                                <label className={`crm-status-select status-${lead.status.toLowerCase()}`}>
+                                  <select
+                                    aria-label={`Status for ${lead.name}`}
+                                    value={lead.status}
+                                    disabled={savingId === lead.id}
+                                    onChange={(event) => updateLeadStatus(lead, event.target.value as LeadStatus)}
+                                  >
+                                    {LEAD_STATUSES.map((status) => <option key={status} value={status}>{status}</option>)}
+                                  </select>
+                                  <ChevronDown size={13} />
+                                </label>
+                              </td>
+                              <td>{lead.followUpAt ? formatLeadDate(lead.followUpAt) : "Not scheduled"}</td>
+                              <td>
+                                <button
+                                  className="crm-visibility-button"
+                                  type="button"
+                                  aria-expanded={expandedLeadId === lead.id}
+                                  onClick={() => {
+                                    setExpandedLeadId(expandedLeadId === lead.id ? "" : lead.id);
+                                    setLeadWorkflowDraft({ assignedTo: lead.assignedTo ?? "", followUpAt: toLocalDateTimeInput(lead.followUpAt) });
+                                    setLeadNoteDraft("");
+                                  }}
                                 >
-                                  {LEAD_STATUSES.map((status) => <option key={status} value={status}>{status}</option>)}
-                                </select>
-                                <ChevronDown size={13} />
-                              </label>
-                            </td>
-                          </tr>
+                                  {expandedLeadId === lead.id ? "Close" : "Follow-up"}
+                                </button>
+                              </td>
+                            </tr>
+                            {expandedLeadId === lead.id && (
+                              <tr key={`${lead.id}-details`} className="crm-lead-details-row">
+                                <td colSpan={7}>
+                                  <div className="crm-lead-details">
+                                    <div className="crm-lead-detail-fields">
+                                      <label><span>Assigned to</span><input maxLength={100} placeholder="Staff member name" value={leadWorkflowDraft.assignedTo} onChange={(event) => setLeadWorkflowDraft({ ...leadWorkflowDraft, assignedTo: event.target.value })} /></label>
+                                      <label><span>Follow-up reminder</span><input type="datetime-local" value={leadWorkflowDraft.followUpAt} onChange={(event) => setLeadWorkflowDraft({ ...leadWorkflowDraft, followUpAt: event.target.value })} /></label>
+                                      <button className="crm-primary-button" type="button" disabled={savingId === lead.id} onClick={() => saveLeadWorkflow(lead)}>Save follow-up</button>
+                                    </div>
+                                    <div className="crm-internal-notes">
+                                      <h3>Internal notes</h3>
+                                      {(lead.internalNotes ?? []).length === 0 ? <p>No internal notes yet.</p> : (
+                                        <ul>{lead.internalNotes?.map((note) => <li key={note.id}><strong>{note.author} · {formatLeadDate(note.createdAt)}</strong><span>{note.body}</span></li>)}</ul>
+                                      )}
+                                      <form onSubmit={(event) => { event.preventDefault(); addLeadNote(lead); }}>
+                                        <label><span>Add a private note</span><textarea required maxLength={1000} rows={2} value={leadNoteDraft} onChange={(event) => setLeadNoteDraft(event.target.value)} /></label>
+                                        <button className="crm-visibility-button" type="submit" disabled={savingId === lead.id || !leadNoteDraft.trim()}><FileText size={14} /> Save note</button>
+                                      </form>
+                                    </div>
+                                  </div>
+                                </td>
+                              </tr>
+                            )}
+                          </Fragment>
                         ))}
                       </tbody>
                     </table>
                   </div>
-                  <p className="crm-mobile-scroll-hint">Swipe the table horizontally to see the status and remaining details.</p>
+                  <p className="crm-mobile-scroll-hint">Swipe the table horizontally to see all enquiry details.</p>
                 </>
               )}
+              <Pagination ariaLabel="Enquiry pages" noun="enquiries" currentPage={leadPage.currentPage} pageCount={leadPage.pageCount} firstItem={leadPage.firstItem} lastItem={leadPage.lastItem} total={filteredLeads.length} onPageChange={setLeadPageNumber} />
             </section>
-          ) : (
+          ) : tab === "catalogue" ? (
             <section className="crm-table-card" aria-label="Wheel catalogue manager">
               <div className="crm-table-heading">
                 <div><h2>Store products</h2><p>{products.filter((item) => item.active).length} currently visible to customers</p></div>
-                <button
-                  className="crm-primary-button crm-add-button"
-                  type="button"
-                  onClick={() => {
-                    if (productFormOpen) {
-                      setProductFormOpen(false);
-                      resetProductDraft();
-                    } else {
-                      resetProductDraft();
-                      setProductFormOpen(true);
-                    }
-                  }}
-                >
-                  <PackagePlus size={16} /> {productFormOpen ? "Close form" : "Add product"}
-                </button>
+                <div className="crm-table-actions">
+                  <button className="crm-visibility-button" type="button" onClick={() => downloadCsv("royal-motors-inventory.csv", ["Name", "SKU", "Category", "Quantity on hand", "Reorder level", "Supplier", "Stock status", "Delivery estimate", "USD price", "ZWG price", "Visible"], filteredProducts.map((product) => [product.name, product.sku ?? "", product.category, product.quantityOnHand ?? "", product.reorderLevel ?? 0, product.supplier ?? "", product.stockStatus, product.deliveryTime, product.startingPriceUsd ?? "", product.startingPriceZwg ?? "", product.active ? "Yes" : "No"]))}>
+                    <Download size={14} /> Export inventory
+                  </button>
+                  <button
+                    className="crm-primary-button crm-add-button"
+                    type="button"
+                    onClick={() => {
+                      if (productFormOpen) {
+                        setProductFormOpen(false);
+                        resetProductDraft();
+                      } else {
+                        resetProductDraft();
+                        setProductFormOpen(true);
+                      }
+                    }}
+                  >
+                    <PackagePlus size={16} /> {productFormOpen ? "Close form" : "Add product"}
+                  </button>
+                </div>
               </div>
               {productFormOpen && (
                 <form id="crm-product-form" className="crm-product-form" onSubmit={saveProduct}>
                   <label><span>Style name</span><input required maxLength={100} value={productDraft.name} onChange={(event) => setProductDraft({ ...productDraft, name: event.target.value })} /></label>
-                  <label><span>Category</span><input required maxLength={40} value={productDraft.category} onChange={(event) => setProductDraft({ ...productDraft, category: event.target.value })} /></label>
+                  <label>
+                    <span>Category</span>
+                    <input required maxLength={40} list="crm-category-options" value={productDraft.category} onChange={(event) => setProductDraft({ ...productDraft, category: event.target.value })} />
+                    <datalist id="crm-category-options">{productCategories.map((category) => <option key={category} value={category} />)}</datalist>
+                  </label>
                   <label><span>Style detail</span><input required maxLength={100} value={productDraft.style} onChange={(event) => setProductDraft({ ...productDraft, style: event.target.value })} /></label>
+                  <label><span>SKU</span><input maxLength={50} placeholder="Optional stock code" value={productDraft.sku} onChange={(event) => setProductDraft({ ...productDraft, sku: event.target.value })} /></label>
+                  <label>
+                    <span>Quantity on hand</span>
+                    <input
+                      type="number"
+                      min="0"
+                      max="100000000"
+                      step="1"
+                      placeholder="Blank means untracked"
+                      value={productDraft.quantityOnHand}
+                      onChange={(event) => {
+                        const quantityOnHand = event.target.value;
+                        setProductDraft({
+                          ...productDraft,
+                          quantityOnHand,
+                          ...(quantityOnHand !== "" ? { stockStatus: Number(quantityOnHand) > 0 ? "in-stock" : "out-of-stock" } : {}),
+                        });
+                      }}
+                    />
+                  </label>
+                  <label><span>Supplier</span><input maxLength={120} value={productDraft.supplier} onChange={(event) => setProductDraft({ ...productDraft, supplier: event.target.value })} /></label>
+                  <label><span>Reorder alert at</span><input type="number" min="0" max="100000000" step="1" value={productDraft.reorderLevel} onChange={(event) => setProductDraft({ ...productDraft, reorderLevel: event.target.value })} /></label>
                   <label>
                     <span>Photo from the catalogue</span>
                     <select value={productDraft.image} onChange={(event) => { setProductImageFile(null); setProductDraft({ ...productDraft, image: event.target.value }); }}>
@@ -583,7 +1192,7 @@ export function SiteCRM() {
                   <label className="crm-product-summary"><span>Customer-facing description</span><textarea required maxLength={240} rows={2} value={productDraft.summary} onChange={(event) => setProductDraft({ ...productDraft, summary: event.target.value })} /></label>
                   <label>
                     <span>Stock status</span>
-                    <select value={productDraft.stockStatus} onChange={(event) => setProductDraft({ ...productDraft, stockStatus: event.target.value as CatalogueProduct["stockStatus"] })}>
+                    <select disabled={productDraft.quantityOnHand !== ""} value={productDraft.stockStatus} onChange={(event) => setProductDraft({ ...productDraft, stockStatus: event.target.value as CatalogueProduct["stockStatus"] })}>
                       <option value="check-availability">Availability not confirmed</option>
                       <option value="in-stock">In stock</option>
                       <option value="out-of-stock">Out of stock</option>
@@ -634,13 +1243,21 @@ export function SiteCRM() {
                 </form>
               )}
               <div className="crm-product-list">
-                {filteredProducts.map((product) => (
+                {productPage.products.map((product) => (
                   <article className={`crm-product-row${product.active ? "" : " is-hidden"}`} key={product.id}>
                     <img src={product.image} alt="" />
                     <div className="crm-product-info">
                       <strong>{product.name}</strong>
-                      <span>{product.category} · {product.style}</span>
-                      <span>{productStockLabel(product.stockStatus ?? "check-availability")} · Delivery: {product.deliveryTime ?? "Confirm with team"}</span>
+                      <span>{product.category} · {product.style}{product.sku ? ` · SKU ${product.sku}` : ""}</span>
+                      <span>
+                        {productStockLabel(product.stockStatus ?? "check-availability")}
+                        {product.quantityOnHand !== null && product.quantityOnHand !== undefined ? ` · ${product.quantityOnHand} on hand` : " · Quantity untracked"}
+                        {product.supplier ? ` · Supplier: ${product.supplier}` : ""}
+                      </span>
+                      <span>Delivery: {product.deliveryTime ?? "Confirm with team"}</span>
+                      {product.quantityOnHand !== null && product.quantityOnHand !== undefined && product.quantityOnHand <= (product.reorderLevel ?? 0) && (
+                        <span className="crm-stock-warning">Reorder point reached ({product.reorderLevel ?? 0})</span>
+                      )}
                       <span className="crm-product-price">{formatStartingPrices(product) ?? "Prices not set"}{product.priceIsSample ? " · Sample" : ""}</span>
                     </div>
                     <div className="crm-product-actions">
@@ -656,9 +1273,246 @@ export function SiteCRM() {
                 ))}
                 {filteredProducts.length === 0 && <p className="crm-empty-inline">No catalogue styles match your search.</p>}
               </div>
+              <Pagination ariaLabel="Product list pages" noun="products" currentPage={productPage.currentPage} pageCount={productPage.pageCount} firstItem={productPage.firstItem} lastItem={productPage.lastItem} total={filteredProducts.length} onPageChange={setProductPageNumber} />
+            </section>
+          ) : tab === "sales" ? (
+            <section className="crm-table-card" aria-label="Quotes and orders">
+              <div className="crm-table-heading">
+                <div><h2>Quotes & orders</h2><p>{filteredSales.length} sales records · {lowStockProducts} products at or below reorder level</p></div>
+                <div className="crm-table-actions">
+                  <button
+                    className="crm-visibility-button"
+                    type="button"
+                    onClick={() => downloadCsv("royal-motors-sales.csv", ["Type", "Status", "Customer", "Phone", "Item", "Quantity", "Currency", "Total", "Paid", "Balance", "Delivery status", "Tracking reference", "Created"], filteredSales.map((sale) => {
+                      const paid = sale.payments.reduce((sum, payment) => sum + payment.amount, 0);
+                      return [sale.type, sale.status, sale.customerName, sale.phone, sale.itemDescription, sale.quantity, sale.currency, sale.total, paid, Math.max(0, sale.total - paid), sale.deliveryStatus, sale.trackingReference, sale.createdAt];
+                    }))}
+                  >
+                    <Download size={14} /> Export CSV
+                  </button>
+                  <button className="crm-primary-button" type="button" onClick={() => setSaleFormOpen(!saleFormOpen)}>
+                    <Receipt size={15} /> {saleFormOpen ? "Close form" : "New quote / order"}
+                  </button>
+                </div>
+              </div>
+              {saleFormOpen && (
+                <form className="crm-product-form crm-sale-form" onSubmit={createSale}>
+                  <label>
+                    <span>Record type</span>
+                    <select value={saleDraft.type} onChange={(event) => setSaleDraft({ ...saleDraft, type: event.target.value as SaleDraft["type"] })}>
+                      <option value="quote">Quote</option>
+                      <option value="order">Order</option>
+                    </select>
+                  </label>
+                  <label>
+                    <span>Link enquiry (optional)</span>
+                    <select value={saleDraft.leadId} onChange={(event) => {
+                      const lead = leads.find((item) => item.id === event.target.value);
+                      setSaleDraft({ ...saleDraft, leadId: event.target.value, customerName: lead?.name ?? saleDraft.customerName, phone: lead?.phone ?? saleDraft.phone });
+                    }}>
+                      <option value="">Manual customer</option>
+                      {leads.map((lead) => <option key={lead.id} value={lead.id}>{lead.name} · {lead.phone}</option>)}
+                    </select>
+                  </label>
+                  <label><span>Customer name</span><input required maxLength={120} value={saleDraft.customerName} onChange={(event) => setSaleDraft({ ...saleDraft, customerName: event.target.value })} /></label>
+                  <label><span>Phone / WhatsApp</span><input required maxLength={50} value={saleDraft.phone} onChange={(event) => setSaleDraft({ ...saleDraft, phone: event.target.value })} /></label>
+                  <label>
+                    <span>Catalogue product (optional)</span>
+                    <select value={saleDraft.productId} onChange={(event) => {
+                      const product = products.find((item) => item.id === event.target.value);
+                      const price = product?.priceIsSample
+                        ? null
+                        : saleDraft.currency === "USD" ? product?.startingPriceUsd : product?.startingPriceZwg;
+                      setSaleDraft({
+                        ...saleDraft,
+                        productId: event.target.value,
+                        itemDescription: product?.name ?? "",
+                        total: typeof price === "number" ? String(price * Number(saleDraft.quantity || 1)) : "",
+                      });
+                    }}>
+                      <option value="">Custom / multiple items</option>
+                      {products.map((product) => <option key={product.id} value={product.id}>{product.name}{product.quantityOnHand !== null && product.quantityOnHand !== undefined ? ` · ${product.quantityOnHand} available` : " · untracked stock"}</option>)}
+                    </select>
+                  </label>
+                  <label><span>Item / work description</span><input required maxLength={240} value={saleDraft.itemDescription} onChange={(event) => setSaleDraft({ ...saleDraft, itemDescription: event.target.value })} /></label>
+                  <label><span>Quantity</span><input type="number" min="1" step="1" required value={saleDraft.quantity} onChange={(event) => {
+                    const quantity = event.target.value;
+                    const product = products.find((item) => item.id === saleDraft.productId);
+                    const unitPrice = product?.priceIsSample
+                      ? null
+                      : saleDraft.currency === "USD" ? product?.startingPriceUsd : product?.startingPriceZwg;
+                    setSaleDraft({ ...saleDraft, quantity, total: typeof unitPrice === "number" ? String(unitPrice * Number(quantity || 1)) : saleDraft.total });
+                  }} /></label>
+                  <label>
+                    <span>Currency</span>
+                    <select value={saleDraft.currency} onChange={(event) => {
+                      const currency = event.target.value as SaleDraft["currency"];
+                      const product = products.find((item) => item.id === saleDraft.productId);
+                      const price = product?.priceIsSample
+                        ? null
+                        : currency === "USD" ? product?.startingPriceUsd : product?.startingPriceZwg;
+                      setSaleDraft({ ...saleDraft, currency, total: typeof price === "number" ? String(price * Number(saleDraft.quantity || 1)) : "" });
+                    }}>
+                      <option value="USD">USD</option><option value="ZWG">ZWG</option>
+                    </select>
+                  </label>
+                  <label><span>Total amount</span><input type="number" min="0.01" step="0.01" required value={saleDraft.total} onChange={(event) => setSaleDraft({ ...saleDraft, total: event.target.value })} /></label>
+                  <p className="crm-form-note">Creating an order or converting an accepted quote reserves tracked stock. Cancelling before dispatch returns it to stock. Payments are recorded manually.</p>
+                  {products.find((item) => item.id === saleDraft.productId)?.priceIsSample && <p className="crm-form-note">This catalogue product has sample pricing; enter the confirmed quote total manually.</p>}
+                  <div className="crm-product-form-actions">
+                    <button className="crm-primary-button" type="submit" disabled={saleBusy}>{saleBusy ? "Saving…" : `Create ${saleDraft.type}`}</button>
+                  </div>
+                </form>
+              )}
+              {filteredSales.length === 0 ? (
+                <div className="crm-empty">
+                  <Receipt size={24} />
+                  <h3>{sales.length ? "No sales records match your search" : "No quotes or orders yet"}</h3>
+                  <p>Create a quote from an enquiry or enter a manual customer record. Payments are logged as they are received.</p>
+                </div>
+              ) : (
+                <div className="crm-sales-list">
+                  {salesPage.items.map((sale) => {
+                    const paid = sale.payments.reduce((sum, payment) => sum + payment.amount, 0);
+                    return (
+                      <article className="crm-sale-row" key={sale.id}>
+                        <div className="crm-sale-summary">
+                          <div>
+                            <span className={`crm-sale-type is-${sale.type}`}>{sale.type === "quote" ? "QUOTE" : "ORDER"}</span>
+                            <strong>{sale.customerName}</strong>
+                            <a href={`tel:${sale.phone.replace(/[^\d+]/g, "")}`}>{sale.phone}</a>
+                            <span>{sale.itemDescription} · Qty {sale.quantity}</span>
+                            {sale.productId && sale.inventoryDeducted && <span className="crm-stock-note">Stock reserved against catalogue quantity.</span>}
+                          </div>
+                          <div className="crm-sale-total">
+                            <strong>{formatCurrency(sale.total, sale.currency)}</strong>
+                            <span>Paid {formatCurrency(paid, sale.currency)}</span>
+                            <span>Balance {formatCurrency(Math.max(0, sale.total - paid), sale.currency)}</span>
+                          </div>
+                        </div>
+                        <div className="crm-sale-controls">
+                          <label className="crm-filter-select-wrap">
+                            <span>{sale.type === "quote" ? "Quote status" : "Order status"}</span>
+                            <select className="crm-filter-select" value={sale.status} disabled={savingId === sale.id} onChange={(event) => updateSale(sale, { status: event.target.value })}>
+                              {(sale.type === "quote" ? QUOTE_STATUSES : ORDER_STATUSES).map((status) => <option key={status} value={status}>{status[0]!.toUpperCase() + status.slice(1)}</option>)}
+                            </select>
+                          </label>
+                          {sale.type === "quote" && sale.status === "accepted" && (
+                            <button className="crm-primary-button" type="button" disabled={savingId === sale.id} onClick={() => updateSale(sale, { convertToOrder: true })}>Convert to order</button>
+                          )}
+                          {sale.type === "quote" && (
+                            <button className="crm-visibility-button" type="button" onClick={() => {
+                              setPrintSaleId(sale.id);
+                              window.requestAnimationFrame(() => {
+                                window.print();
+                                setPrintSaleId("");
+                              });
+                            }}>
+                              <FileText size={14} /> Print quote
+                            </button>
+                          )}
+                          <button
+                            className="crm-visibility-button"
+                            type="button"
+                            aria-expanded={expandedSaleId === sale.id}
+                            onClick={() => {
+                              setExpandedSaleId(expandedSaleId === sale.id ? "" : sale.id);
+                              setSaleDeliveryDraft({ deliveryStatus: sale.deliveryStatus, trackingReference: sale.trackingReference, deliveryNotes: sale.deliveryNotes });
+                              setPaymentDraft({ amount: "", method: "cash", reference: "", notes: "" });
+                            }}
+                          >
+                            {expandedSaleId === sale.id ? "Close details" : "Payments & delivery"}
+                          </button>
+                        </div>
+                        {expandedSaleId === sale.id && (
+                          <div className="crm-sale-details">
+                            <section>
+                              <h3>Manual payments</h3>
+                              {(sale.payments ?? []).length === 0 ? <p>No payments recorded yet.</p> : (
+                                <ul className="crm-payment-list">
+                                  {sale.payments.map((payment) => <li key={payment.id}><strong>{formatCurrency(payment.amount, sale.currency)} · {payment.method}</strong><span>{formatLeadDate(payment.createdAt)}{payment.reference ? ` · Ref: ${payment.reference}` : ""}</span>{payment.notes && <small>{payment.notes}</small>}</li>)}
+                                </ul>
+                              )}
+                              <form className="crm-payment-form" onSubmit={(event) => { event.preventDefault(); recordSalePayment(sale); }}>
+                                <label><span>Amount received ({sale.currency})</span><input type="number" min="0.01" step="0.01" required value={paymentDraft.amount} onChange={(event) => setPaymentDraft({ ...paymentDraft, amount: event.target.value })} /></label>
+                                <label><span>Method</span><select value={paymentDraft.method} onChange={(event) => setPaymentDraft({ ...paymentDraft, method: event.target.value as SalePayment["method"] })}><option value="cash">Cash</option><option value="bank">Bank transfer</option><option value="mobile-money">Mobile money</option><option value="other">Other</option></select></label>
+                                <label><span>Reference</span><input maxLength={100} value={paymentDraft.reference} onChange={(event) => setPaymentDraft({ ...paymentDraft, reference: event.target.value })} /></label>
+                                <label><span>Payment note</span><input maxLength={300} value={paymentDraft.notes} onChange={(event) => setPaymentDraft({ ...paymentDraft, notes: event.target.value })} /></label>
+                                <button className="crm-primary-button" type="submit" disabled={savingId === sale.id}>Record payment</button>
+                              </form>
+                            </section>
+                            {sale.type === "order" && (
+                              <section className="crm-delivery-panel">
+                                <h3>Delivery tracking</h3>
+                                <label><span>Delivery status</span><select value={saleDeliveryDraft.deliveryStatus} onChange={(event) => setSaleDeliveryDraft({ ...saleDeliveryDraft, deliveryStatus: event.target.value as SaleRecord["deliveryStatus"] })}><option value="pending">Pending</option><option value="preparing">Preparing</option><option value="ready">Ready for collection</option><option value="dispatched">Dispatched</option><option value="delivered">Delivered</option></select></label>
+                                <label><span>Tracking / delivery reference</span><input maxLength={100} value={saleDeliveryDraft.trackingReference} onChange={(event) => setSaleDeliveryDraft({ ...saleDeliveryDraft, trackingReference: event.target.value })} /></label>
+                                <label><span>Delivery notes</span><textarea maxLength={500} rows={3} value={saleDeliveryDraft.deliveryNotes} onChange={(event) => setSaleDeliveryDraft({ ...saleDeliveryDraft, deliveryNotes: event.target.value })} /></label>
+                                <button className="crm-primary-button" type="button" disabled={savingId === sale.id} onClick={() => updateSale(sale, saleDeliveryDraft)}>Save delivery</button>
+                                {sale.inventoryDeducted && <p className="crm-form-note">Stock was reserved when this order was opened. It is returned only if cancelled before dispatch.</p>}
+                              </section>
+                            )}
+                          </div>
+                        )}
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+              <Pagination ariaLabel="Quote and order pages" noun="records" currentPage={salesPage.currentPage} pageCount={salesPage.pageCount} firstItem={salesPage.firstItem} lastItem={salesPage.lastItem} total={filteredSales.length} onPageChange={setSalesPageNumber} />
+            </section>
+          ) : (
+            <section className="crm-table-card" aria-label="CRM activity and reports">
+              <div className="crm-table-heading">
+                <div><h2>Recent activity</h2><p>{activity.length} recorded events · latest {Math.min(activity.length, 1000)} retained</p></div>
+                <div className="crm-table-actions">
+                  <button className="crm-visibility-button" type="button" onClick={() => downloadCsv("royal-motors-crm-activity.csv", ["Date", "Action", "Description", "Record ID"], filteredActivity.map((item) => [item.createdAt, item.action, item.description, item.recordId ?? ""]))}>
+                    <Download size={14} /> Export activity
+                  </button>
+                  <button className="crm-primary-button" type="button" onClick={downloadBackup}><Download size={15} /> Download full backup</button>
+                </div>
+              </div>
+              <div className="crm-activity-list">
+                {activityPage.items.length === 0 ? (
+                  <div className="crm-empty"><Activity size={24} /><h3>No activity yet</h3><p>CRM changes, payments, and new enquiries will be logged here.</p></div>
+                ) : activityPage.items.map((item) => (
+                  <article className="crm-activity-item" key={item.id}>
+                    <span className="crm-activity-icon"><History size={16} /></span>
+                    <div><strong>{item.description}</strong><span>{formatLeadDate(item.createdAt)} · {item.action.replace(/_/g, " ")}</span></div>
+                  </article>
+                ))}
+              </div>
+              <Pagination ariaLabel="Activity pages" noun="events" currentPage={activityPage.currentPage} pageCount={activityPage.pageCount} firstItem={activityPage.firstItem} lastItem={activityPage.lastItem} total={filteredActivity.length} onPageChange={setActivityPageNumber} />
             </section>
           )}
-          <p className="crm-data-note"><ShieldCheck size={14} /> Customer details are restricted to authenticated staff. Catalogue changes appear on the public website after refresh.</p>
+          <p className="crm-data-note">
+            <ShieldCheck size={14} />
+            {tab === "sales"
+              ? "Payments are recorded manually; verify funds separately. Confirm order stock and delivery details before dispatch."
+              : tab === "activity"
+                ? "The JSON backup contains customer and sales information and should be stored securely."
+                : "Customer details are restricted to authenticated staff. Catalogue changes appear on the public website after refresh."}
+          </p>
+          {printSale && (
+            <article className="crm-print-quote">
+              <header>
+                <img src="/logo.png" alt="Royal Motors" />
+                <span>ROYAL MOTORS · CUSTOMER QUOTE</span>
+              </header>
+              <h1>Fitment quote</h1>
+              <p>Reference {printSale.id} · Prepared {formatLeadDate(printSale.createdAt)}</p>
+              <section>
+                <h2>Prepared for</h2>
+                <strong>{printSale.customerName}</strong>
+                <span>{printSale.phone}</span>
+              </section>
+              <table>
+                <thead><tr><th>Item / work</th><th>Qty</th><th>Total</th></tr></thead>
+                <tbody><tr><td>{printSale.itemDescription}</td><td>{printSale.quantity}</td><td>{formatCurrency(printSale.total, printSale.currency)}</td></tr></tbody>
+              </table>
+              <p className="crm-print-total">Quote total <strong>{formatCurrency(printSale.total, printSale.currency)}</strong></p>
+              <p>Confirm wheel size, stud pattern, offset, and vehicle clearance with Royal Motors before confirming the order.</p>
+            </article>
+          )}
         </section>
       </div>
     </main>

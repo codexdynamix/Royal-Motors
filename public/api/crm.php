@@ -163,6 +163,21 @@ try {
             'success' => true,
             'leads' => $state['leads'],
             'products' => $state['products'],
+            'sales' => $state['sales'],
+            'activity' => $state['activity'],
+        ]);
+    }
+
+    if ($method === 'GET' && $action === 'export') {
+        crm_require_login();
+        $state = crm_read_state();
+        crm_respond(200, [
+            'success' => true,
+            'exportedAt' => gmdate('c'),
+            'leads' => $state['leads'],
+            'products' => $state['products'],
+            'sales' => $state['sales'],
+            'activity' => $state['activity'],
         ]);
     }
 
@@ -204,6 +219,10 @@ try {
         }
         $_SESSION['adminEmail'] = $config['adminEmail'];
         $_SESSION['csrf'] = bin2hex(random_bytes(32));
+        crm_update_state(static function (array $state): array {
+            crm_record_activity($state, 'admin_login', 'Admin session started');
+            return $state;
+        });
         crm_respond(200, ['success' => true, 'csrf' => $_SESSION['csrf']]);
     }
 
@@ -215,21 +234,60 @@ try {
             crm_respond(503, ['success' => false, 'message' => 'Sign-out could not be completed.']);
         }
         $_SESSION['csrf'] = bin2hex(random_bytes(32));
+        crm_update_state(static function (array $state): array {
+            crm_record_activity($state, 'admin_logout', 'Admin signed out');
+            return $state;
+        });
         crm_respond(200, ['success' => true, 'csrf' => $_SESSION['csrf']]);
     }
 
     if ($action === 'update-lead') {
         $id = crm_clean_text($input['id'] ?? '', 40, 'Enquiry');
-        $status = $input['status'] ?? '';
-        $allowedStatuses = ['New', 'Contacted', 'Quoted', 'Won', 'Closed'];
-        if (!is_string($status) || !in_array($status, $allowedStatuses, true)) {
-            crm_respond(422, ['success' => false, 'message' => 'Choose a valid enquiry status.']);
-        }
-        $state = crm_update_state(static function (array $state) use ($id, $status): array {
+        $state = crm_update_state(static function (array $state) use ($id, $input): array {
             $found = false;
             foreach ($state['leads'] as &$lead) {
                 if (($lead['id'] ?? '') === $id) {
-                    $lead['status'] = $status;
+                    if (array_key_exists('status', $input)) {
+                        $status = $input['status'];
+                        if (!is_string($status) || !in_array($status, ['New', 'Contacted', 'Quoted', 'Won', 'Closed'], true)) {
+                            throw new InvalidArgumentException('Choose a valid enquiry status.');
+                        }
+                        if ($status !== $lead['status']) {
+                            $lead['status'] = $status;
+                            crm_record_activity($state, 'enquiry_status', $lead['name'] . ' moved to ' . $status, $id);
+                        }
+                    }
+                    if (array_key_exists('assignedTo', $input)) {
+                        $assignedTo = crm_clean_text($input['assignedTo'], 100, 'Assignee');
+                        if ($assignedTo !== $lead['assignedTo']) {
+                            $lead['assignedTo'] = $assignedTo;
+                            crm_record_activity(
+                                $state,
+                                'enquiry_assignment',
+                                $lead['name'] . ' assigned to ' . ($assignedTo !== '' ? $assignedTo : 'unassigned'),
+                                $id,
+                            );
+                        }
+                    }
+                    if (array_key_exists('followUpAt', $input)) {
+                        $previousFollowUp = $lead['followUpAt'];
+                        $followUpAt = $input['followUpAt'];
+                        if ($followUpAt === '' || $followUpAt === null) {
+                            $lead['followUpAt'] = null;
+                        } elseif (is_string($followUpAt) && strtotime($followUpAt) !== false) {
+                            $lead['followUpAt'] = gmdate('c', (int)strtotime($followUpAt));
+                        } else {
+                            throw new InvalidArgumentException('Choose a valid follow-up date and time.');
+                        }
+                        if ($lead['followUpAt'] !== $previousFollowUp) {
+                            crm_record_activity(
+                                $state,
+                                'enquiry_follow_up',
+                                $lead['name'] . ($lead['followUpAt'] === null ? ' follow-up cleared' : ' follow-up scheduled'),
+                                $id,
+                            );
+                        }
+                    }
                     $found = true;
                     break;
                 }
@@ -238,7 +296,34 @@ try {
             if (!$found) throw new InvalidArgumentException('This enquiry no longer exists.');
             return $state;
         });
-        crm_respond(200, ['success' => true, 'leads' => $state['leads']]);
+        crm_respond(200, ['success' => true, 'leads' => $state['leads'], 'activity' => $state['activity']]);
+    }
+
+    if ($action === 'add-lead-note') {
+        $id = crm_clean_text($input['id'] ?? '', 40, 'Enquiry');
+        $body = crm_clean_text($input['body'] ?? '', 1000, 'Internal note');
+        if ($body === '') throw new InvalidArgumentException('Write a note before saving.');
+        $note = [
+            'id' => bin2hex(random_bytes(10)),
+            'createdAt' => gmdate('c'),
+            'author' => 'Admin',
+            'body' => $body,
+        ];
+        $state = crm_update_state(static function (array $state) use ($id, $note): array {
+            foreach ($state['leads'] as &$lead) {
+                if (($lead['id'] ?? '') === $id) {
+                    $lead['internalNotes'] ??= [];
+                    $lead['internalNotes'][] = $note;
+                    $lead['internalNotes'] = array_slice($lead['internalNotes'], -300);
+                    crm_record_activity($state, 'enquiry_note', 'Internal note added for ' . $lead['name'], $id);
+                    unset($lead);
+                    return $state;
+                }
+            }
+            unset($lead);
+            throw new InvalidArgumentException('This enquiry no longer exists.');
+        });
+        crm_respond(200, ['success' => true, 'leads' => $state['leads'], 'activity' => $state['activity']]);
     }
 
     if ($action === 'save-product') {
@@ -257,14 +342,133 @@ try {
                 if ($existing === null) throw new InvalidArgumentException('This catalogue style no longer exists.');
             }
             $product = crm_normalize_product($input, $existing);
+            if ($product['sku'] !== '') {
+                foreach ($state['products'] as $candidate) {
+                    if (($candidate['id'] ?? '') !== $product['id'] && strcasecmp((string)($candidate['sku'] ?? ''), $product['sku']) === 0) {
+                        throw new InvalidArgumentException('That SKU is already used by another product.');
+                    }
+                }
+            }
             if ($index === null) {
                 $state['products'][] = $product;
+                crm_record_activity($state, 'product_created', 'Product added: ' . $product['name'], $product['id']);
             } else {
                 $state['products'][$index] = $product;
+                crm_record_activity($state, 'product_updated', 'Product updated: ' . $product['name'], $product['id']);
             }
             return $state;
         });
-        crm_respond(200, ['success' => true, 'products' => $state['products']]);
+        crm_respond(200, ['success' => true, 'products' => $state['products'], 'activity' => $state['activity']]);
+    }
+
+    if ($action === 'create-sale') {
+        $sale = null;
+        $state = crm_update_state(static function (array $state) use ($input, &$sale): array {
+            $sale = crm_normalize_sale($input, $state);
+            if ($sale['type'] === 'order') {
+                crm_adjust_sale_inventory($state, $sale, -1);
+            }
+            $state['sales'][] = $sale;
+            crm_record_activity(
+                $state,
+                $sale['type'] . '_created',
+                ucfirst($sale['type']) . ' created for ' . $sale['customerName'],
+                $sale['id'],
+            );
+            return $state;
+        });
+        crm_respond(200, ['success' => true, 'sales' => $state['sales'], 'products' => $state['products'], 'activity' => $state['activity'], 'sale' => $sale]);
+    }
+
+    if ($action === 'update-sale') {
+        $id = crm_clean_text($input['id'] ?? '', 40, 'Sales record');
+        $state = crm_update_state(static function (array $state) use ($input, $id): array {
+            foreach ($state['sales'] as &$sale) {
+                if (($sale['id'] ?? '') !== $id) continue;
+
+                if (!empty($input['convertToOrder'])) {
+                    if ($sale['type'] !== 'quote' || $sale['status'] !== 'accepted') {
+                        throw new InvalidArgumentException('Only an accepted quote can be converted to an order.');
+                    }
+                    $sale['type'] = 'order';
+                    $sale['status'] = 'open';
+                    crm_adjust_sale_inventory($state, $sale, -1);
+                    crm_record_activity($state, 'quote_converted', 'Accepted quote converted to order for ' . $sale['customerName'], $id);
+                } elseif (array_key_exists('status', $input)) {
+                    $status = $input['status'];
+                    $allowedStatuses = $sale['type'] === 'quote'
+                        ? ['draft', 'sent', 'accepted', 'declined']
+                        : ['open', 'confirmed', 'cancelled'];
+                    if (!is_string($status) || !in_array($status, $allowedStatuses, true)) {
+                        throw new InvalidArgumentException('Choose a valid quote or order status.');
+                    }
+                    $previousStatus = $sale['status'];
+                    if ($sale['type'] === 'order' && $status === 'cancelled' && $previousStatus !== 'cancelled') {
+                        if (in_array($sale['deliveryStatus'], ['dispatched', 'delivered'], true)) {
+                            throw new InvalidArgumentException('Dispatched or delivered orders cannot be cancelled from the CRM.');
+                        }
+                        if (!empty($sale['inventoryDeducted'])) {
+                            crm_adjust_sale_inventory($state, $sale, 1);
+                        }
+                    } elseif ($sale['type'] === 'order' && $previousStatus === 'cancelled' && $status !== 'cancelled') {
+                        crm_adjust_sale_inventory($state, $sale, -1);
+                    }
+                    $sale['status'] = $status;
+                    crm_record_activity($state, $sale['type'] . '_status', ucfirst($sale['type']) . ' status changed for ' . $sale['customerName'], $id);
+                }
+
+                if (array_key_exists('deliveryStatus', $input)) {
+                    $deliveryStatus = $input['deliveryStatus'];
+                    if (!is_string($deliveryStatus) || !in_array($deliveryStatus, ['pending', 'preparing', 'ready', 'dispatched', 'delivered'], true)) {
+                        throw new InvalidArgumentException('Choose a valid delivery status.');
+                    }
+                    $sale['deliveryStatus'] = $deliveryStatus;
+                    $sale['trackingReference'] = crm_clean_text($input['trackingReference'] ?? $sale['trackingReference'], 100, 'Tracking reference');
+                    $sale['deliveryNotes'] = crm_clean_text($input['deliveryNotes'] ?? $sale['deliveryNotes'], 500, 'Delivery notes');
+                    crm_record_activity($state, 'delivery_updated', 'Delivery updated for ' . $sale['customerName'], $id);
+                }
+                $sale['updatedAt'] = gmdate('c');
+                unset($sale);
+                return $state;
+            }
+            unset($sale);
+            throw new InvalidArgumentException('This quote or order no longer exists.');
+        });
+        crm_respond(200, ['success' => true, 'sales' => $state['sales'], 'products' => $state['products'], 'activity' => $state['activity']]);
+    }
+
+    if ($action === 'record-payment') {
+        $id = crm_clean_text($input['id'] ?? '', 40, 'Sales record');
+        $amount = crm_normalize_price($input['amount'] ?? null, 'Payment');
+        if ($amount === null) throw new InvalidArgumentException('Enter a payment amount greater than zero.');
+        $method = $input['method'] ?? '';
+        if (!is_string($method) || !in_array($method, ['cash', 'bank', 'mobile-money', 'other'], true)) {
+            throw new InvalidArgumentException('Choose a valid payment method.');
+        }
+        $payment = [
+            'id' => bin2hex(random_bytes(10)),
+            'createdAt' => gmdate('c'),
+            'amount' => $amount,
+            'method' => $method,
+            'reference' => crm_clean_text($input['reference'] ?? '', 100, 'Payment reference'),
+            'notes' => crm_clean_text($input['notes'] ?? '', 300, 'Payment notes'),
+        ];
+        $state = crm_update_state(static function (array $state) use ($id, $payment): array {
+            foreach ($state['sales'] as &$sale) {
+                if (($sale['id'] ?? '') !== $id) continue;
+                if (round(crm_paid_total($sale) + $payment['amount'], 2) > round((float)$sale['total'], 2)) {
+                    throw new InvalidArgumentException('This payment exceeds the remaining balance.');
+                }
+                $sale['payments'][] = $payment;
+                $sale['updatedAt'] = gmdate('c');
+                crm_record_activity($state, 'payment_recorded', 'Payment recorded for ' . $sale['customerName'], $id);
+                unset($sale);
+                return $state;
+            }
+            unset($sale);
+            throw new InvalidArgumentException('This quote or order no longer exists.');
+        });
+        crm_respond(200, ['success' => true, 'sales' => $state['sales'], 'activity' => $state['activity']]);
     }
 
     crm_respond(404, ['success' => false, 'message' => 'CRM action not found.']);

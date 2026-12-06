@@ -17,6 +17,10 @@ function crm_default_products(): array
             'active' => true,
             'stockStatus' => 'check-availability',
             'deliveryTime' => 'Confirm with team',
+            'sku' => '',
+            'quantityOnHand' => null,
+            'supplier' => '',
+            'reorderLevel' => 0,
             'startingPriceUsd' => 180,
             'startingPriceZwg' => 4680,
             'priceIsSample' => true,
@@ -33,6 +37,10 @@ function crm_default_products(): array
             'active' => true,
             'stockStatus' => 'check-availability',
             'deliveryTime' => 'Confirm with team',
+            'sku' => '',
+            'quantityOnHand' => null,
+            'supplier' => '',
+            'reorderLevel' => 0,
             'startingPriceUsd' => 220,
             'startingPriceZwg' => 5720,
             'priceIsSample' => true,
@@ -49,6 +57,10 @@ function crm_default_products(): array
             'active' => true,
             'stockStatus' => 'check-availability',
             'deliveryTime' => 'Confirm with team',
+            'sku' => '',
+            'quantityOnHand' => null,
+            'supplier' => '',
+            'reorderLevel' => 0,
             'startingPriceUsd' => 195,
             'startingPriceZwg' => 5070,
             'priceIsSample' => true,
@@ -65,6 +77,10 @@ function crm_default_products(): array
             'active' => true,
             'stockStatus' => 'check-availability',
             'deliveryTime' => 'Confirm with team',
+            'sku' => '',
+            'quantityOnHand' => null,
+            'supplier' => '',
+            'reorderLevel' => 0,
             'startingPriceUsd' => 280,
             'startingPriceZwg' => 7280,
             'priceIsSample' => true,
@@ -83,13 +99,16 @@ function crm_storage_dir(): string
 
 function crm_default_state(): array
 {
-    return ['leads' => [], 'products' => crm_default_products()];
+    return ['leads' => [], 'products' => crm_default_products(), 'sales' => [], 'activity' => []];
 }
 
-function crm_upgrade_catalogue_products(array $state): array
+function crm_upgrade_state(array $state): array
 {
     if (!is_array($state['products'] ?? null)) {
         throw new RuntimeException('CRM catalogue data is unreadable. Contact the site administrator.');
+    }
+    if (!is_array($state['leads'] ?? null)) {
+        throw new RuntimeException('CRM enquiry data is unreadable. Contact the site administrator.');
     }
 
     $defaultsById = [];
@@ -102,13 +121,25 @@ function crm_upgrade_catalogue_products(array $state): array
             throw new RuntimeException('CRM catalogue data is unreadable. Contact the site administrator.');
         }
         $defaults = $defaultsById[$product['id'] ?? ''] ?? [];
-        foreach (['startingPriceUsd', 'startingPriceZwg', 'priceIsSample', 'stockStatus', 'deliveryTime'] as $field) {
+        foreach ([
+            'startingPriceUsd',
+            'startingPriceZwg',
+            'priceIsSample',
+            'stockStatus',
+            'deliveryTime',
+            'sku',
+            'quantityOnHand',
+            'supplier',
+            'reorderLevel',
+        ] as $field) {
             if (!array_key_exists($field, $product)) {
                 $fallback = match ($field) {
                     'priceIsSample' => true,
                     'stockStatus' => 'check-availability',
                     'deliveryTime' => 'Confirm with team',
-                    default => null,
+                    'sku', 'supplier' => '',
+                    'reorderLevel' => 0,
+                    default => $defaults[$field] ?? null,
                 };
                 $product[$field] = $defaults[$field] ?? $fallback;
             }
@@ -119,7 +150,86 @@ function crm_upgrade_catalogue_products(array $state): array
         if (!is_string($product['deliveryTime'])) {
             throw new RuntimeException('CRM catalogue delivery data is unreadable. Contact the site administrator.');
         }
+        foreach (['quantityOnHand', 'reorderLevel'] as $field) {
+            if ($product[$field] !== null && (!is_int($product[$field]) || $product[$field] < 0)) {
+                throw new RuntimeException('CRM inventory data is unreadable. Contact the site administrator.');
+            }
+        }
+        foreach (['sku', 'supplier'] as $field) {
+            if (!is_string($product[$field])) {
+                throw new RuntimeException('CRM inventory data is unreadable. Contact the site administrator.');
+            }
+        }
+        if ($product['quantityOnHand'] !== null) {
+            $product['stockStatus'] = $product['quantityOnHand'] > 0 ? 'in-stock' : 'out-of-stock';
+        }
         $state['products'][$index] = $product;
+    }
+
+    foreach ($state['leads'] as $index => $lead) {
+        if (!is_array($lead)) {
+            throw new RuntimeException('CRM enquiry data is unreadable. Contact the site administrator.');
+        }
+        $lead['assignedTo'] = $lead['assignedTo'] ?? '';
+        $lead['followUpAt'] = $lead['followUpAt'] ?? null;
+        $lead['internalNotes'] = $lead['internalNotes'] ?? [];
+        if (
+            !is_string($lead['assignedTo']) ||
+            ($lead['followUpAt'] !== null && !is_string($lead['followUpAt'])) ||
+            !is_array($lead['internalNotes'])
+        ) {
+            throw new RuntimeException('CRM follow-up data is unreadable. Contact the site administrator.');
+        }
+        $state['leads'][$index] = $lead;
+    }
+
+    if (!isset($state['sales'])) $state['sales'] = [];
+    if (!isset($state['activity'])) $state['activity'] = [];
+    if (!is_array($state['sales']) || !is_array($state['activity'])) {
+        throw new RuntimeException('CRM operations data is unreadable. Contact the site administrator.');
+    }
+    foreach ($state['sales'] as $index => $sale) {
+        if (!is_array($sale)) {
+            throw new RuntimeException('CRM sales data is unreadable. Contact the site administrator.');
+        }
+        $sale['payments'] = $sale['payments'] ?? [];
+        $sale['deliveryStatus'] = $sale['deliveryStatus'] ?? 'pending';
+        $sale['trackingReference'] = $sale['trackingReference'] ?? '';
+        $sale['deliveryNotes'] = $sale['deliveryNotes'] ?? '';
+        $sale['inventoryDeducted'] = $sale['inventoryDeducted'] ?? false;
+        if (
+            !is_array($sale['payments']) ||
+            !is_string($sale['deliveryStatus']) ||
+            !in_array($sale['deliveryStatus'], ['pending', 'preparing', 'ready', 'dispatched', 'delivered'], true) ||
+            !is_string($sale['trackingReference']) ||
+            !is_string($sale['deliveryNotes']) ||
+            !is_bool($sale['inventoryDeducted'])
+        ) {
+            throw new RuntimeException('CRM sales data is unreadable. Contact the site administrator.');
+        }
+        foreach ($sale['payments'] as $payment) {
+            if (
+                !is_array($payment) ||
+                !is_numeric($payment['amount'] ?? null) ||
+                (float)$payment['amount'] <= 0 ||
+                !is_string($payment['method'] ?? null) ||
+                !in_array($payment['method'], ['cash', 'bank', 'mobile-money', 'other'], true) ||
+                !is_string($payment['reference'] ?? null) ||
+                !is_string($payment['notes'] ?? null) ||
+                !is_string($payment['createdAt'] ?? null)
+            ) {
+                throw new RuntimeException('CRM payment data is unreadable. Contact the site administrator.');
+            }
+        }
+        if (($sale['type'] ?? '') === 'order') {
+            if (in_array($sale['status'] ?? '', ['ready', 'dispatched', 'delivered'], true)) {
+                $sale['deliveryStatus'] = $sale['status'];
+            }
+            if (in_array($sale['status'] ?? '', ['processing', 'ready', 'dispatched', 'delivered'], true)) {
+                $sale['status'] = 'confirmed';
+            }
+        }
+        $state['sales'][$index] = $sale;
     }
 
     return $state;
@@ -146,7 +256,7 @@ function crm_read_state(): array
         if (!is_array($state) || !isset($state['leads'], $state['products'])) {
             throw new RuntimeException('CRM data is unreadable. Contact the site administrator.');
         }
-        return crm_upgrade_catalogue_products($state);
+        return crm_upgrade_state($state);
     } finally {
         flock($handle, LOCK_UN);
         fclose($handle);
@@ -173,7 +283,7 @@ function crm_update_state(callable $update): array
         if (!is_array($state) || !isset($state['leads'], $state['products'])) {
             throw new RuntimeException('CRM data is unreadable. Contact the site administrator.');
         }
-        $state = crm_upgrade_catalogue_products($state);
+        $state = crm_upgrade_state($state);
 
         $next = $update($state);
         $encoded = json_encode($next, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
@@ -202,6 +312,30 @@ function crm_clean_text(mixed $value, int $maxLength, string $field): string
         throw new InvalidArgumentException($field . ' is too long.');
     }
     return $clean;
+}
+
+function crm_record_activity(array &$state, string $action, string $description, ?string $recordId = null): void
+{
+    $state['activity'] ??= [];
+    array_unshift($state['activity'], [
+        'id' => bin2hex(random_bytes(10)),
+        'createdAt' => gmdate('c'),
+        'action' => crm_clean_text($action, 40, 'Activity type'),
+        'description' => crm_clean_text($description, 240, 'Activity description'),
+        'recordId' => $recordId,
+    ]);
+    $state['activity'] = array_slice($state['activity'], 0, 1000);
+}
+
+function crm_normalize_count(mixed $value, string $field, bool $nullable = false): ?int
+{
+    if ($nullable && ($value === null || $value === '')) return null;
+    if ($value === null || $value === '') return 0;
+    $count = filter_var($value, FILTER_VALIDATE_INT);
+    if (!is_int($count) || $count < 0 || $count > 100000000) {
+        throw new InvalidArgumentException($field . ' must be a whole number between 0 and 100,000,000.');
+    }
+    return $count;
 }
 
 function crm_add_lead(array $input): array
@@ -235,10 +369,14 @@ function crm_add_lead(array $input): array
         'tyreSizes' => crm_clean_text($input['tyreSizes'] ?? '', 100, 'Tyre sizes'),
         'notes' => crm_clean_text($input['notes'] ?? '', 700, 'Notes'),
         'status' => 'New',
+        'assignedTo' => '',
+        'followUpAt' => null,
+        'internalNotes' => [],
     ];
 
     crm_update_state(static function (array $state) use ($lead): array {
         array_unshift($state['leads'], $lead);
+        crm_record_activity($state, 'enquiry_received', 'New enquiry from ' . $lead['name'], $lead['id']);
         return $state;
     });
 
@@ -297,6 +435,16 @@ function crm_normalize_product(array $input, ?array $existing = null): array
         throw new InvalidArgumentException('Enter a delivery estimate or "Confirm with team".');
     }
     $alt = crm_clean_text($input['alt'] ?? $existing['alt'] ?? $name, 160, 'Photo description');
+    $sku = crm_clean_text($input['sku'] ?? $existing['sku'] ?? '', 50, 'SKU');
+    $supplier = crm_clean_text($input['supplier'] ?? $existing['supplier'] ?? '', 120, 'Supplier');
+    $quantityValue = array_key_exists('quantityOnHand', $input)
+        ? $input['quantityOnHand']
+        : ($existing['quantityOnHand'] ?? null);
+    $quantityOnHand = crm_normalize_count($quantityValue, 'Quantity on hand', true);
+    $reorderLevel = crm_normalize_count($input['reorderLevel'] ?? $existing['reorderLevel'] ?? 0, 'Reorder level');
+    if ($quantityOnHand !== null) {
+        $stockStatus = $quantityOnHand > 0 ? 'in-stock' : 'out-of-stock';
+    }
 
     return [
         'id' => $id,
@@ -310,10 +458,136 @@ function crm_normalize_product(array $input, ?array $existing = null): array
         'active' => $active,
         'stockStatus' => $stockStatus,
         'deliveryTime' => $deliveryTime,
+        'sku' => $sku,
+        'quantityOnHand' => $quantityOnHand,
+        'supplier' => $supplier,
+        'reorderLevel' => $reorderLevel,
         'startingPriceUsd' => $startingPriceUsd,
         'startingPriceZwg' => $startingPriceZwg,
         'priceIsSample' => $priceIsSample,
     ];
+}
+
+function crm_normalize_sale(array $input, array $state): array
+{
+    $leadId = crm_clean_text($input['leadId'] ?? '', 40, 'Enquiry');
+    $lead = null;
+    if ($leadId !== '') {
+        foreach ($state['leads'] as $candidate) {
+            if (($candidate['id'] ?? '') === $leadId) {
+                $lead = $candidate;
+                break;
+            }
+        }
+        if ($lead === null) throw new InvalidArgumentException('Choose an existing enquiry or leave it unlinked.');
+    }
+
+    $customerName = crm_clean_text($input['customerName'] ?? $lead['name'] ?? '', 120, 'Customer name');
+    $phone = crm_clean_text($input['phone'] ?? $lead['phone'] ?? '', 50, 'Phone number');
+    if ($customerName === '' || $phone === '') {
+        throw new InvalidArgumentException('Enter a customer name and phone number.');
+    }
+
+    $productId = crm_clean_text($input['productId'] ?? '', 80, 'Product');
+    $product = null;
+    if ($productId !== '') {
+        foreach ($state['products'] as $candidate) {
+            if (($candidate['id'] ?? '') === $productId) {
+                $product = $candidate;
+                break;
+            }
+        }
+        if ($product === null) throw new InvalidArgumentException('Choose an existing catalogue product or leave it unlinked.');
+    }
+    $itemDescription = crm_clean_text(
+        $input['itemDescription'] ?? $product['name'] ?? '',
+        240,
+        'Item description',
+    );
+    $quantity = crm_normalize_count($input['quantity'] ?? 1, 'Quantity');
+    if ($itemDescription === '' || $quantity < 1) {
+        throw new InvalidArgumentException('Enter an item description and a quantity of at least one.');
+    }
+
+    $currency = $input['currency'] ?? 'USD';
+    if (!is_string($currency) || !in_array($currency, ['USD', 'ZWG'], true)) {
+        throw new InvalidArgumentException('Choose USD or ZWG for this quote/order.');
+    }
+    $total = crm_normalize_price($input['total'] ?? null, $currency);
+    if ($total === null) throw new InvalidArgumentException('Enter a total greater than zero.');
+
+    $type = $input['type'] ?? 'quote';
+    if (!is_string($type) || !in_array($type, ['quote', 'order'], true)) {
+        throw new InvalidArgumentException('Choose a valid sales record type.');
+    }
+    $status = $input['status'] ?? ($type === 'quote' ? 'draft' : 'open');
+    $allowedStatuses = $type === 'quote'
+        ? ['draft', 'sent', 'accepted', 'declined']
+        : ['open', 'confirmed', 'cancelled'];
+    if (!is_string($status) || !in_array($status, $allowedStatuses, true)) {
+        throw new InvalidArgumentException('Choose a valid quote or order status.');
+    }
+
+    return [
+        'id' => 'sale-' . bin2hex(random_bytes(8)),
+        'type' => $type,
+        'status' => $status,
+        'createdAt' => gmdate('c'),
+        'updatedAt' => gmdate('c'),
+        'leadId' => $leadId !== '' ? $leadId : null,
+        'customerName' => $customerName,
+        'phone' => $phone,
+        'productId' => $productId !== '' ? $productId : null,
+        'itemDescription' => $itemDescription,
+        'quantity' => $quantity,
+        'currency' => $currency,
+        'total' => $total,
+        'payments' => [],
+        'deliveryStatus' => 'pending',
+        'trackingReference' => '',
+        'deliveryNotes' => '',
+        'inventoryDeducted' => false,
+    ];
+}
+
+function crm_paid_total(array $sale): float
+{
+    return array_reduce(
+        $sale['payments'] ?? [],
+        static fn(float $total, array $payment): float => $total + (float)($payment['amount'] ?? 0),
+        0.0,
+    );
+}
+
+function crm_adjust_sale_inventory(array &$state, array &$sale, int $direction): void
+{
+    $productId = $sale['productId'] ?? null;
+    if (!is_string($productId) || $productId === '') return;
+    $found = false;
+    foreach ($state['products'] as &$product) {
+        if (($product['id'] ?? '') !== $productId) continue;
+        $found = true;
+        if ($product['quantityOnHand'] === null) {
+            unset($product);
+            return;
+        }
+        $quantity = (int)$sale['quantity'];
+        if ($direction < 0) {
+            if ($product['quantityOnHand'] < $quantity) {
+                throw new InvalidArgumentException('There is not enough stock to confirm this order.');
+            }
+            $product['quantityOnHand'] -= $quantity;
+            $sale['inventoryDeducted'] = true;
+        } else {
+            $product['quantityOnHand'] += $quantity;
+            $sale['inventoryDeducted'] = false;
+        }
+        $product['stockStatus'] = $product['quantityOnHand'] > 0 ? 'in-stock' : 'out-of-stock';
+        unset($product);
+        break;
+    }
+    unset($product);
+    if (!$found) throw new InvalidArgumentException('The linked catalogue product no longer exists.');
 }
 
 function crm_normalize_price(mixed $value, string $currency): ?float
