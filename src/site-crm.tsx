@@ -326,30 +326,31 @@ export function SiteCRM() {
 
   return (
     <main className="crm-workspace">
-      <aside className="crm-rail">
-        <a className="crm-rail-brand" href="/" aria-label="Royal Motors home">
+      <header className="crm-topbar">
+        <a className="crm-header-brand" href="/" aria-label="Royal Motors home">
           <img src="/logo.png" alt="" />
-          <span>ROYAL MOTORS<small>OPERATIONS</small></span>
+          <span>ROYAL MOTORS<small>CRM WORKSPACE</small></span>
         </a>
-        <p className="crm-rail-label">WORKSPACE</p>
-        <button type="button" className={tab === "enquiries" ? "is-current" : ""} onClick={() => setTab("enquiries")}>
-          <ClipboardList size={17} /> Enquiries <span>{leads.length}</span>
-        </button>
-        <button type="button" className={tab === "catalogue" ? "is-current" : ""} onClick={() => setTab("catalogue")}>
-          <Box size={17} /> Wheel catalogue <span>{products.filter((item) => item.active).length}</span>
-        </button>
-        <div className="crm-rail-bottom">
-          <a href="/" className="crm-back-to-site">View public website <ArrowUpRight size={15} /></a>
-          <button type="button" onClick={handleLogout}><LogOut size={16} /> Sign out</button>
-        </div>
-      </aside>
-
-      <section className="crm-main">
-        <div className="crm-topbar">
-          <div className="crm-breadcrumb"><span>Royal Motors</span><span>/</span><strong>{tab === "enquiries" ? "Enquiries" : "Wheel catalogue"}</strong></div>
+        <div className="crm-topbar-actions">
           <div className="crm-account"><span className="crm-account-dot" /> Private workspace <ShieldCheck size={15} /></div>
+          <button className="crm-signout-button" type="button" onClick={handleLogout}><LogOut size={15} /> Sign out</button>
         </div>
-        <div className="crm-content">
+      </header>
+      <div className="crm-dashboard-layout">
+        <aside className="crm-rail">
+          <p className="crm-rail-label">WORKSPACE</p>
+          <button type="button" className={tab === "enquiries" ? "is-current" : ""} onClick={() => setTab("enquiries")}>
+            <ClipboardList size={17} /> Enquiries <span>{leads.length}</span>
+          </button>
+          <button type="button" className={tab === "catalogue" ? "is-current" : ""} onClick={() => setTab("catalogue")}>
+            <Box size={17} /> Wheel catalogue <span>{products.filter((item) => item.active).length}</span>
+          </button>
+          <div className="crm-rail-bottom">
+            <a href="/" className="crm-back-to-site">View public website <ArrowUpRight size={15} /></a>
+          </div>
+        </aside>
+
+        <section className="crm-main crm-content">
           {error && <div className="crm-inline-error" role="alert"><CircleAlert size={17} />{error}</div>}
           <div className="crm-page-heading">
             <div>
@@ -374,8 +375,7 @@ export function SiteCRM() {
             </div>
             <label className="crm-search">
               <Search size={16} />
-              <span className="sr-only">Search CRM records</span>
-              <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder={tab === "enquiries" ? "Search customers or vehicles" : "Search wheel styles"} />
+              <input aria-label="Search CRM records" value={search} onChange={(event) => setSearch(event.target.value)} placeholder={tab === "enquiries" ? "Search customers or vehicles" : "Search wheel styles"} />
             </label>
           </div>
 
@@ -392,37 +392,40 @@ export function SiteCRM() {
                   <p>{leads.length ? "Try another customer name, vehicle, or phone number." : "New requests from the website will appear here with the vehicle and wheel details."}</p>
                 </div>
               ) : (
-                <div className="crm-table-scroll">
-                  <table className="crm-data-table">
-                    <thead><tr><th>Customer</th><th>Vehicle</th><th>Wheel request</th><th>Received</th><th>Status</th></tr></thead>
-                    <tbody>
-                      {filteredLeads.map((lead) => (
-                        <tr key={lead.id}>
-                          <td>
-                            <strong>{lead.name}</strong>
-                            <a href={`tel:${lead.phone.replace(/[^\d+]/g, "")}`}>{lead.phone}</a>
-                          </td>
-                          <td><strong>{lead.yearModel || "Model not specified"}</strong><span>{lead.make || "Make not specified"}</span></td>
-                          <td><strong>{lead.inches || "Size not specified"} · {lead.holes || "Hole count not specified"}</strong><span>{lead.tyreSizes || lead.notes || "No extra notes"}</span></td>
-                          <td>{formatLeadDate(lead.createdAt)}</td>
-                          <td>
-                            <label className={`crm-status-select status-${lead.status.toLowerCase()}`}>
-                              <span className="sr-only">Status for {lead.name}</span>
-                              <select
-                                value={lead.status}
-                                disabled={savingId === lead.id}
-                                onChange={(event) => updateLeadStatus(lead, event.target.value as LeadStatus)}
-                              >
-                                {LEAD_STATUSES.map((status) => <option key={status} value={status}>{status}</option>)}
-                              </select>
-                              <ChevronDown size={13} />
-                            </label>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                <>
+                  <div className="crm-table-scroll">
+                    <table className="crm-data-table">
+                      <thead><tr><th>Customer</th><th>Vehicle</th><th>Wheel request</th><th>Received</th><th>Status</th></tr></thead>
+                      <tbody>
+                        {filteredLeads.map((lead) => (
+                          <tr key={lead.id}>
+                            <td>
+                              <strong>{lead.name}</strong>
+                              <a href={`tel:${lead.phone.replace(/[^\d+]/g, "")}`}>{lead.phone}</a>
+                            </td>
+                            <td><strong>{lead.yearModel || "Model not specified"}</strong><span>{lead.make || "Make not specified"}</span></td>
+                            <td><strong>{lead.inches || "Size not specified"} · {lead.holes || "Hole count not specified"}</strong><span>{lead.tyreSizes || lead.notes || "No extra notes"}</span></td>
+                            <td>{formatLeadDate(lead.createdAt)}</td>
+                            <td>
+                              <label className={`crm-status-select status-${lead.status.toLowerCase()}`}>
+                                <select
+                                  aria-label={`Status for ${lead.name}`}
+                                  value={lead.status}
+                                  disabled={savingId === lead.id}
+                                  onChange={(event) => updateLeadStatus(lead, event.target.value as LeadStatus)}
+                                >
+                                  {LEAD_STATUSES.map((status) => <option key={status} value={status}>{status}</option>)}
+                                </select>
+                                <ChevronDown size={13} />
+                              </label>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <p className="crm-mobile-scroll-hint">Swipe the table horizontally to see the status and remaining details.</p>
+                </>
               )}
             </section>
           ) : (
@@ -463,8 +466,8 @@ export function SiteCRM() {
             </section>
           )}
           <p className="crm-data-note"><ShieldCheck size={14} /> Customer details are restricted to authenticated staff. Catalogue changes appear on the public website after refresh.</p>
-        </div>
-      </section>
+        </section>
+      </div>
     </main>
   );
 }

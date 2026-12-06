@@ -13,9 +13,10 @@ In the GitHub repository, add these Actions secrets:
 
 The deployment generates a salted PBKDF2 password verifier and places it in
 the protected storage directory. The password itself is not added to the
-repository or deployment artifact. Use the same email and password as the
-existing Omnicore login if you want to share those credentials; never paste
-the password into chat or source code.
+repository or deployment artifact. Royal Motors has its own CRM account and
+customer data, separate from Omnicore. Create a dedicated Royal Motors email
+and password; do not reuse Omnicore credentials or paste the password into chat
+or source code.
 
 If either secret is missing, the public storefront still deploys, but CRM
 sign-in stays disabled. After adding or changing the secrets, run the

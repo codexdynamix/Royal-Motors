@@ -444,9 +444,9 @@ export function Storefront() {
 
   return (
     <div className="storefront">
-      <SiteHeader activePath={page} />
+      {page !== "/admin" && <SiteHeader activePath={page} />}
       {content}
-      <SiteFooter />
+      {page !== "/admin" && <SiteFooter />}
     </div>
   );
 }
