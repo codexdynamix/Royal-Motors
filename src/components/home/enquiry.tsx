@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { CheckCircle2, Loader2, MapPin, Send, Wrench } from "lucide-react";
 
 const INCH_OPTIONS = ["15″", "16″", "17″", "18″", "20″", "21″"];
@@ -15,10 +15,37 @@ export function Enquiry() {
   const [notes, setNotes] = useState("");
   const [loading, setLoading] = useState(false);
   const [sent, setSent] = useState(false);
+  const [error, setError] = useState("");
+  const [enquiryVisible, setEnquiryVisible] = useState(false);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const product = params.get("product");
+    const size = params.get("size");
+    if (size && INCH_OPTIONS.includes(`${size}″`)) {
+      setInches(`${size}″`);
+    }
+    if (product) {
+      setNotes(`I'm interested in the ${product}${size ? ` in ${size}″` : ""}. Please confirm fitment and availability.`);
+    }
+  }, []);
+
+  useEffect(() => {
+    const section = document.getElementById("enquire");
+    if (!section || !("IntersectionObserver" in window)) return;
+
+    const observer = new IntersectionObserver(
+      ([entry]) => setEnquiryVisible(Boolean(entry?.isIntersecting)),
+      { threshold: 0 },
+    );
+    observer.observe(section);
+    return () => observer.disconnect();
+  }, []);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setLoading(true);
+    setError("");
 
     const payload = {
       name: name.trim(),
@@ -33,31 +60,25 @@ export function Enquiry() {
     };
 
     try {
-      // Submit to backend endpoint which sends emails separately to the designated mailboxes
-      let res = await fetch("/api/enquiry", {
+      const response = await fetch("/api/enquiry", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-
-      if (!res.ok) {
-        // Fallback for environments mapping direct script
-        res = await fetch("/submit-enquiry.php", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-        });
+      const result = (await response.json()) as { success?: boolean; message?: string };
+      if (!response.ok || !result.success) {
+        throw new Error(result.message || "We couldn't send your request. Please try again.");
       }
-    } catch {
-      // In case of any network boundary, proceed to thank you state
+      setSent(true);
+    } catch (submitError) {
+      setError(submitError instanceof Error ? submitError.message : "We couldn't send your request. Please try again.");
     } finally {
       setLoading(false);
-      setSent(true);
     }
   }
 
   return (
-    <section className="enquiry reveal" id="enquire">
+    <section className={`enquiry reveal${enquiryVisible ? " is-enquiry-visible" : ""}`} id="enquire">
       <div className="enquiry-container">
         {/* Left Column: Workshop Info & Value Proposition */}
         <div className="enquiry-left">
@@ -124,6 +145,7 @@ export function Enquiry() {
                       setYearModel("");
                       setTyreSizes("");
                       setNotes("");
+                      setError("");
                     }}
                   >
                     Submit Another Request
@@ -132,6 +154,7 @@ export function Enquiry() {
               </div>
             ) : (
               <form className="enquiry-form" onSubmit={onSubmit}>
+                {error && <p className="enquiry-error" role="alert">{error}</p>}
                 {/* Contact Row */}
                 <div className="enquiry-row">
                   <label>
@@ -248,6 +271,24 @@ export function Enquiry() {
                   </div>
                 </div>
 
+                <div className="enquiry-submit-slot">
+                  <button
+                    className="catalogue-button enquiry-submit-btn"
+                    type="submit"
+                    disabled={loading}
+                  >
+                    {loading ? (
+                      <>
+                        <Loader2 size={18} className="animate-spin" /> Submitting...
+                      </>
+                    ) : (
+                      <>
+                        <Send size={18} /> Request Rim Options
+                      </>
+                    )}
+                  </button>
+                </div>
+
                 {/* Tyre Sizes */}
                 <label>
                   <span>
@@ -274,22 +315,6 @@ export function Enquiry() {
                     placeholder="e.g. Prefer brushed silver, bronze concave, gloss black, or need offset advice"
                   />
                 </label>
-
-                <button
-                  className="catalogue-button enquiry-submit-btn"
-                  type="submit"
-                  disabled={loading}
-                >
-                  {loading ? (
-                    <>
-                      <Loader2 size={18} className="animate-spin" /> Submitting...
-                    </>
-                  ) : (
-                    <>
-                      <Send size={18} /> Request Rim Options
-                    </>
-                  )}
-                </button>
 
                 <p className="enquiry-privacy-note">
                   🔒 Your information is confidential and will only be used to provide fitment specifications.

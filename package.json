@@ -8,6 +8,9 @@
   },
   "scripts": {
     "dev": "node scripts/with-app-env.mjs vite dev --host 0.0.0.0 --port 3000",
+    "dev:hostinger": "node scripts/with-app-env.mjs vite --config vite.hostinger.config.ts --host 0.0.0.0 --port 3000",
+    "build:hostinger": "node scripts/with-app-env.mjs vite build --config vite.hostinger.config.ts",
+    "preview:hostinger": "node scripts/with-app-env.mjs vite preview --config vite.hostinger.config.ts --host 127.0.0.1 --port 8081 --strictPort",
     "build": "node scripts/with-app-env.mjs vite build && npm run db:migrate",
     "db:migrate": "node scripts/migrate.mjs",
     "build:dev": "node scripts/with-app-env.mjs vite build --mode development",

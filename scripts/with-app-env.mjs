@@ -111,7 +111,12 @@ function main(argv) {
     process.exit(2);
   }
   const env = mergeAppEnv(readAppEnv(projectRoot()), process.env);
-  const child = spawn(command, args, { stdio: "inherit", env });
+  const isVite = command === "vite";
+  const childCommand = isVite ? process.execPath : command;
+  const childArgs = isVite
+    ? [join(projectRoot(), "node_modules", "vite", "bin", "vite.js"), ...args]
+    : args;
+  const child = spawn(childCommand, childArgs, { stdio: "inherit", env });
   // The dev server is long-running and is stopped by signalling this wrapper.
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
     process.on(signal, () => child.kill(signal));
